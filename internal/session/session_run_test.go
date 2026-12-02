@@ -13,6 +13,21 @@ import (
 	"github.com/nagayon-935/kuroko/internal/config"
 )
 
+func TestSessionNew(t *testing.T) {
+	s, err := New(&config.Config{LogDir: t.TempDir()}, []string{"echo", "hello"})
+	if err != nil {
+		t.Fatalf("New() error: %v", err)
+	}
+	if s == nil {
+		t.Fatal("expected non-nil Session")
+	}
+	t.Cleanup(func() {
+		if err := s.log.Close(0); err != nil {
+			t.Errorf("closing session log: %v", err)
+		}
+	})
+}
+
 func TestWaitResultNilError(t *testing.T) {
 	code, err := waitResult(nil)
 	if err != nil {

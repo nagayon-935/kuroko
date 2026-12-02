@@ -18,8 +18,11 @@ func TestConPTYChild(t *testing.T) {
 	if len(os.Args) != 4 || os.Args[2] != "--" {
 		return
 	}
-	if os.Args[3] != conptyArg || !term.IsTerminal(int(os.Stdout.Fd())) {
+	if os.Args[3] != conptyArg {
 		os.Exit(2)
+	}
+	if !term.IsTerminal(int(os.Stdout.Fd())) {
+		os.Exit(5)
 	}
 	if _, err := term.MakeRaw(int(os.Stdin.Fd())); err != nil {
 		os.Exit(3)

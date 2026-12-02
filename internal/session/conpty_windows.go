@@ -91,6 +91,9 @@ func startConsoleProcess(h windows.Handle, app, command *uint16) (windows.Handle
 	}
 	var startup windows.StartupInfoEx
 	startup.Cb = uint32(unsafe.Sizeof(startup))
+	// Leave the standard handles null so the child gets them from the
+	// pseudoconsole even when Windows would copy the parent's redirected handles.
+	startup.Flags = windows.STARTF_USESTDHANDLES
 	startup.ProcThreadAttributeList = attrs.List()
 	var process windows.ProcessInformation
 	if err := windows.CreateProcess(app, command, nil, nil, false, windows.EXTENDED_STARTUPINFO_PRESENT, nil, nil, &startup.StartupInfo, &process); err != nil {

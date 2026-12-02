@@ -26,16 +26,6 @@ func echoArgs(message string) []string {
 	return []string{"echo", message}
 }
 
-func TestSessionNew(t *testing.T) {
-	s, err := session.New(minimalConfig(t), echoArgs("hello"))
-	if err != nil {
-		t.Fatalf("New() error: %v", err)
-	}
-	if s == nil {
-		t.Fatal("expected non-nil Session")
-	}
-}
-
 func TestSessionNewEmptyArgs(t *testing.T) {
 	if _, err := session.New(minimalConfig(t), nil); err == nil {
 		t.Fatal("expected error for empty args, got nil")

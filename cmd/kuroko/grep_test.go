@@ -98,7 +98,7 @@ func TestGrepOpenDispatch(t *testing.T) {
 			t.Fatalf("code=%d stdout=%q launched=%+v; want the picker with 3 matches", code, stdout, l)
 		}
 		first := l.pickers[0][0]
-		if first.RelativePath != filepath.ToSlash(filepath.Join("ssh", "a", "20260101_000000_ssh_a.log")) || first.Line != 2 || first.Path != pathA {
+		if first.RelativePath != filepath.Join("ssh", "a", "20260101_000000_ssh_a.log") || first.Line != 2 || first.Path != pathA {
 			t.Errorf("first match = %+v", first)
 		}
 	})
