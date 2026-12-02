@@ -32,31 +32,39 @@ go install github.com/nagayon-935/kuroko/cmd/kuroko@latest
 
 ### ビルド済みバイナリでインストール
 
-`uname -s` と `uname -m` で環境を確認し、対応するファイルを選びます。
-
-| OS | `x86_64` | `arm64` / `aarch64` |
-|----|----------|---------------------|
-| macOS（Darwin） | `*_darwin_amd64.tar.gz` | `*_darwin_arm64.tar.gz` |
-| Linux | `*_linux_amd64.tar.gz` | `*_linux_arm64.tar.gz` |
-
-GitHub CLI（`gh`）が使える場合は、作業用ディレクトリで次のコマンドを実行すると、最新版のアーカイブと `checksums.txt` を取得できます。例は macOS arm64 です。環境に応じて、表のパターンを指定してください。
+macOS / Linux（`amd64` / `arm64`）に対応しています。次のコマンドで最新版のアーカイブと `checksums.txt` を `curl` で取得し、SHA-256 を検証したうえで `/usr/local/bin/kuroko` に配置します。
 
 ```bash
-gh release download --repo nagayon-935/kuroko \
-  --pattern '*_darwin_arm64.tar.gz' --pattern 'checksums.txt'
+OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64) ARCH=amd64 ;;
+  aarch64|arm64) ARCH=arm64 ;;
+esac
+
+TAG=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
+  https://github.com/nagayon-935/kuroko/releases/latest | sed 's#.*/##')
+FILE="kuroko_${TAG#v}_${OS}_${ARCH}.tar.gz"
+BASE="https://github.com/nagayon-935/kuroko/releases/download/${TAG}"
+
+TMP=$(mktemp -d)
+curl -fsSL -o "$TMP/$FILE" "$BASE/$FILE" &&
+  curl -fsSL -o "$TMP/checksums.txt" "$BASE/checksums.txt" &&
+  (
+    cd "$TMP" &&
+    if command -v sha256sum >/dev/null 2>&1; then
+      awk -v f="$FILE" '$2 == f' checksums.txt | sha256sum -c -
+    else
+      awk -v f="$FILE" '$2 == f' checksums.txt | shasum -a 256 -c -
+    fi
+  ) &&
+  tar -xzf "$TMP/$FILE" -C "$TMP" kuroko &&
+  sudo mkdir -p /usr/local/bin &&
+  sudo install -m 755 "$TMP/kuroko" /usr/local/bin/kuroko
+rm -rf "$TMP"
 ```
 
-ブラウザで取得する場合も、対応する `.tar.gz` 1 つと `checksums.txt` を同じ作業用ディレクトリに置きます。[GitHub Releases の最新版](https://github.com/nagayon-935/kuroko/releases/latest)
-
-macOS では `shasum -a 256 kuroko_*.tar.gz`、Linux では `sha256sum kuroko_*.tar.gz` を実行し、表示された値を `checksums.txt` の同じファイル名の行と照合します。
-
-値が一致したら、そのディレクトリで次のコマンドを実行します。
-
-```bash
-tar -xzf kuroko_*.tar.gz kuroko &&
-  mkdir -p "$HOME/.local/bin" &&
-  install -m 755 kuroko "$HOME/.local/bin/kuroko"
-```
+更新するときも同じコマンドを実行します。手動でダウンロードする場合は、[GitHub Releases の最新版](https://github.com/nagayon-935/kuroko/releases/latest) から環境に対応するアーカイブを取得してください。
 
 ### ソースからビルドしてインストール
 
@@ -70,9 +78,9 @@ make install
 
 ### PATH の設定と動作確認
 
-配布バイナリと `make install` の配置先は `~/.local/bin` です。`go install` で導入した場合は、以下の設定例の `$HOME/.local/bin` を `go env GOBIN` で表示されるディレクトリに置き換えます。空の場合は `go env GOPATH` で表示されるディレクトリの `bin` を使います。
+ビルド済みバイナリの配置先（`/usr/local/bin`）は通常そのまま `PATH` に含まれているため、追加設定は不要です。
 
-zsh / bash では、次の1行を `~/.zshrc` または `~/.bashrc` に追加し、端末を開き直します。
+`make install`（配置先 `~/.local/bin`）で導入した場合、zsh / bash では次の1行を `~/.zshrc` または `~/.bashrc` に追加し、端末を開き直します。`go install` で導入した場合は、`$HOME/.local/bin` を `go env GOBIN` で表示されるディレクトリ（空の場合は `go env GOPATH` の `bin`）に置き換えます。
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
