@@ -18,7 +18,7 @@
 
 ## インストール
 
-対応 OS は macOS / Linux / Windows（Windows 10 バージョン 1809 以降）です。Go を使える環境では `go install` が手軽です。Go を入れていない環境では、GitHub Releases のビルド済みバイナリを使えます。
+対応 OS は macOS / Linux / Windows（Windows 10 バージョン 1809 以降）です。Go を使える環境では `go install` が手軽です。Go を入れていない macOS / Linux では、GitHub Releases のビルド済みバイナリを使えます。Windows では[ソースからビルド](#ソースからビルドしてインストール)してください。
 
 ### Go でインストール
 
@@ -30,15 +30,12 @@ go install github.com/nagayon-935/kuroko/cmd/kuroko@latest
 
 ### ビルド済みバイナリでインストール
 
-macOS / Linux では `uname -s` と `uname -m` で環境を確認し、対応するファイルを選びます。Windows では「設定」→「システム」→「バージョン情報」の「システムの種類」を確認します。x64 ベースのプロセッサなら `amd64`、ARM ベースの 64 ビットプロセッサなら `arm64` を選びます。
+`uname -s` と `uname -m` で環境を確認し、対応するファイルを選びます。
 
 | OS | `x86_64` | `arm64` / `aarch64` |
 |----|----------|---------------------|
 | macOS（Darwin） | `*_darwin_amd64.tar.gz` | `*_darwin_arm64.tar.gz` |
 | Linux | `*_linux_amd64.tar.gz` | `*_linux_arm64.tar.gz` |
-| Windows | `*_windows_amd64.zip` | `*_windows_arm64.zip` |
-
-#### macOS / Linux
 
 GitHub CLI（`gh`）が使える場合は、作業用ディレクトリで次のコマンドを実行すると、最新版のアーカイブと `checksums.txt` を取得できます。例は macOS arm64 です。環境に応じて、表のパターンを指定してください。
 
@@ -59,33 +56,28 @@ tar -xzf kuroko_*.tar.gz kuroko &&
   install -m 755 kuroko "$HOME/.local/bin/kuroko"
 ```
 
-#### Windows でビルド済みバイナリをインストール
+### ソースからビルドしてインストール
 
-Windows 向けの `kuroko.exe` はコード署名されていません。Smart App Control が有効で、アプリの安全性を確認できない場合は実行がブロックされます。Microsoft Defender SmartScreen が警告を表示することもあります。[Smart App Control のしくみ](https://support.microsoft.com/ja-jp/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)
+macOS / Linux では Git、Go 1.26 以上、Make が必要です。`make install` はビルドしたバイナリを `~/.local/bin/kuroko` に配置します。
 
-GitHub CLI（`gh`）が使える Windows PowerShell 5.1 で、空の作業用ディレクトリから次のコマンドを実行します。例は x64 です。ARM64 では `$pattern` を `'*_windows_arm64.zip'` に置き換えます。
+```bash
+git clone https://github.com/nagayon-935/kuroko.git
+cd kuroko
+make install
+```
+
+Windows では Git と Go 1.26 以上が必要です。PowerShell で次のコマンドを実行し、ビルドした `kuroko.exe` を `$HOME\.local\bin` に配置します。
 
 ```powershell
-$pattern = '*_windows_amd64.zip'
-gh release download --repo nagayon-935/kuroko --pattern $pattern --pattern 'checksums.txt'
-if ($LASTEXITCODE -ne 0) { throw 'ダウンロードに失敗しました。' }
-
-$archive = @(Get-ChildItem -File -Filter $pattern)
-if ($archive.Count -ne 1) { throw '対応する ZIP を 1 つだけ用意してください。' }
-$archive = $archive[0]
-$checksumPattern = '^([0-9a-fA-F]{64})\s+\*?' + [regex]::Escape($archive.Name) + '$'
-$checksum = @(Select-String -LiteralPath .\checksums.txt -Pattern $checksumPattern -ErrorAction Stop)
-if ($checksum.Count -ne 1) { throw 'checksums.txt に対応する行がありません。' }
-$actual = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
-if ($actual -ne $checksum[0].Matches[0].Groups[1].Value) {
-    throw 'SHA-256 が一致しません。'
-}
-
-Expand-Archive -LiteralPath $archive.FullName -DestinationPath . -ErrorAction Stop
+git clone https://github.com/nagayon-935/kuroko.git
+cd kuroko
+go build -o kuroko.exe ./cmd/kuroko
 $bin = "$HOME\.local\bin"
-New-Item -ItemType Directory -Force -Path $bin -ErrorAction Stop | Out-Null
-Copy-Item -LiteralPath .\kuroko.exe -Destination $bin -Force -ErrorAction Stop
+New-Item -ItemType Directory -Force -Path $bin | Out-Null
+Copy-Item -LiteralPath .\kuroko.exe -Destination $bin -Force
 ```
+
+ビルドした `kuroko.exe` はコード署名されていないため、Smart App Control が有効な環境では実行がブロックされることがあります。[Smart App Control のしくみ](https://support.microsoft.com/ja-jp/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)
 
 同じ PowerShell で、既存の項目を残したままユーザーの `Path` に `$bin` を追加します。
 
@@ -105,22 +97,6 @@ try {
 ```
 
 端末を開き直して `kuroko --version` を実行します。`Path` の変更が反映されない場合は、Windows にサインインし直してから端末を開きます。
-
-### ソースからビルドしてインストール
-
-macOS / Linux では Git、Go 1.26 以上、Make が必要です。`make install` はビルドしたバイナリを `~/.local/bin/kuroko` に配置します。
-
-```bash
-git clone https://github.com/nagayon-935/kuroko.git
-cd kuroko
-make install
-```
-
-Windows では、Git で取得したリポジトリのルートで、Go 1.26 以上を使ってビルドします。
-
-```powershell
-go build -o kuroko.exe ./cmd/kuroko
-```
 
 ### PATH の設定と動作確認
 
