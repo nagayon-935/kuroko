@@ -7,10 +7,7 @@ build: deps
 	go build -o $(BINARY) ./cmd/kuroko
 
 install: build
-	mkdir -p $(INSTALL)
-	cp $(BINARY) $(INSTALL)/$(BINARY)
-	@echo "Installed to $(INSTALL)/$(BINARY)"
-	@echo "Make sure $(INSTALL) is in your PATH"
+	INSTALL_DIR="$(INSTALL)" LOCAL_BIN="./$(BINARY)" ./install.sh
 
 deps:
 	go mod tidy

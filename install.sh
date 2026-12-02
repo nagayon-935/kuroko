@@ -5,6 +5,27 @@ REPO="nagayon-935/kuroko"
 BIN="kuroko"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 
+install_binary() {
+  mkdir -p "$INSTALL_DIR"
+  install -m 755 "$1" "${INSTALL_DIR}/${BIN}"
+  echo "Installed ${BIN}${2:+ $2} to ${INSTALL_DIR}/${BIN}"
+  case ":${PATH}:" in
+    *":${INSTALL_DIR}:"*) ;;
+    *)
+      echo "Make sure ${INSTALL_DIR} is in your PATH"
+      ;;
+  esac
+}
+
+if [ -n "${LOCAL_BIN:-}" ]; then
+  if [ ! -f "$LOCAL_BIN" ]; then
+    echo "Binary not found: $LOCAL_BIN" >&2
+    exit 1
+  fi
+  install_binary "$LOCAL_BIN" ""
+  exit 0
+fi
+
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 case "$OS" in
   linux|darwin) ;;
@@ -59,7 +80,4 @@ curl -fsSL -o "${TMP}/checksums.txt" "${BASE}/checksums.txt"
 )
 
 tar -xzf "${TMP}/${FILE}" -C "$TMP" "$BIN"
-mkdir -p "$INSTALL_DIR"
-install -m 755 "${TMP}/${BIN}" "${INSTALL_DIR}/${BIN}"
-
-echo "Installed ${BIN} ${TAG} to ${INSTALL_DIR}/${BIN}"
+install_binary "${TMP}/${BIN}" "$TAG"
