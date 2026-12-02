@@ -32,36 +32,16 @@ go install github.com/nagayon-935/kuroko/cmd/kuroko@latest
 
 ### ビルド済みバイナリでインストール
 
-macOS / Linux（`amd64` / `arm64`）に対応しています。次のコマンドで最新版のアーカイブと `checksums.txt` を `curl` で取得し、SHA-256 を検証したうえで `/usr/local/bin/kuroko` に配置します。
+macOS / Linux（`amd64` / `arm64`）に対応しています。次のコマンドで最新版の取得・SHA-256 検証を行い、`/usr/local/bin/kuroko` に配置します。
 
 ```bash
-OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-ARCH=$(uname -m)
-case "$ARCH" in
-  x86_64) ARCH=amd64 ;;
-  aarch64|arm64) ARCH=arm64 ;;
-esac
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/kuroko/main/install.sh | sudo sh
+```
 
-TAG=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
-  https://github.com/nagayon-935/kuroko/releases/latest | sed 's#.*/##')
-FILE="kuroko_${TAG#v}_${OS}_${ARCH}.tar.gz"
-BASE="https://github.com/nagayon-935/kuroko/releases/download/${TAG}"
+`sudo` を使わずに `~/.local/bin` へ配置したい場合は `INSTALL_DIR` を指定できます。
 
-TMP=$(mktemp -d)
-curl -fsSL -o "$TMP/$FILE" "$BASE/$FILE" &&
-  curl -fsSL -o "$TMP/checksums.txt" "$BASE/checksums.txt" &&
-  (
-    cd "$TMP" &&
-    if command -v sha256sum >/dev/null 2>&1; then
-      awk -v f="$FILE" '$2 == f' checksums.txt | sha256sum -c -
-    else
-      awk -v f="$FILE" '$2 == f' checksums.txt | shasum -a 256 -c -
-    fi
-  ) &&
-  tar -xzf "$TMP/$FILE" -C "$TMP" kuroko &&
-  sudo mkdir -p /usr/local/bin &&
-  sudo install -m 755 "$TMP/kuroko" /usr/local/bin/kuroko
-rm -rf "$TMP"
+```bash
+curl -fsSL https://raw.githubusercontent.com/nagayon-935/kuroko/main/install.sh | INSTALL_DIR="$HOME/.local/bin" sh
 ```
 
 更新するときも同じコマンドを実行します。手動でダウンロードする場合は、[GitHub Releases の最新版](https://github.com/nagayon-935/kuroko/releases/latest) から環境に対応するアーカイブを取得してください。
