@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -13,9 +12,7 @@ import (
 // so run never reads or writes the developer's own kuroko configuration.
 func isolate(t *testing.T) (logDir string) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("KUROKO_LOG_DIR", "")
 	t.Setenv("KUROKO_NOTIFIER", "")
 	t.Setenv("KUROKO_WEBHOOK_URL", "")
@@ -124,15 +121,11 @@ func TestRunRecordsCommandAndReturnsItsExitCode(t *testing.T) {
 	logDir := isolate(t)
 	// Without a terminal on stdin the session runs the command directly,
 	// still logging its output.
-	cmd := []string{"sh", "-c", "echo recorded-output; exit 3"}
-	if runtime.GOOS == "windows" {
-		cmd = []string{"cmd", "/d", "/c", "echo recorded-output& exit 3"}
-	}
-	code, _, _ := runCLI(t, append([]string{"-d", logDir}, cmd...)...)
+	code, _, _ := runCLI(t, "-d", logDir, "sh", "-c", "echo recorded-output; exit 3")
 	if code != 3 {
 		t.Fatalf("run(sh ... exit 3) = %d; want 3", code)
 	}
-	logs, err := filepath.Glob(filepath.Join(logDir, cmd[0], "*.log"))
+	logs, err := filepath.Glob(filepath.Join(logDir, "sh", "*.log"))
 	if err != nil || len(logs) != 1 {
 		t.Fatalf("logs = %q, %v; want one log under sh/", logs, err)
 	}
@@ -140,7 +133,7 @@ func TestRunRecordsCommandAndReturnsItsExitCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# Command : " + strings.Join(cmd, " "), "recorded-output", "# Exit    : 3"} {
+	for _, want := range []string{"# Command : sh -c echo recorded-output; exit 3", "recorded-output", "# Exit    : 3"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("log lacks %q:\n%s", want, data)
 		}
@@ -196,10 +189,10 @@ func TestRunGrep(t *testing.T) {
 		wantStdout string
 		wantStderr string
 	}{
-		{"match", []string{"grep", "DOWN"}, 0, filepath.FromSlash("ssh/a/20260101_000000_ssh_a.log:2:Interface DOWN\n"), ""},
+		{"match", []string{"grep", "DOWN"}, 0, "ssh/a/20260101_000000_ssh_a.log:2:Interface DOWN\n", ""},
 		{"case sensitive miss", []string{"grep", "down"}, 1, "", ""},
-		{"ignore case", []string{"grep", "-i", "down"}, 0, filepath.FromSlash("ssh/a/20260101_000000_ssh_a.log:2:Interface DOWN\n"), ""},
-		{"files only", []string{"grep", "-l", "-i", "down|fine"}, 0, filepath.FromSlash("ssh/a/20260101_000000_ssh_a.log\nssh/b/20260101_000000_ssh_b.log\n"), ""},
+		{"ignore case", []string{"grep", "-i", "down"}, 0, "ssh/a/20260101_000000_ssh_a.log:2:Interface DOWN\n", ""},
+		{"files only", []string{"grep", "-l", "-i", "down|fine"}, 0, "ssh/a/20260101_000000_ssh_a.log\nssh/b/20260101_000000_ssh_b.log\n", ""},
 		{"no match is silent exit 1", []string{"grep", "zzz"}, 1, "", ""},
 		{"invalid regexp is exit 2", []string{"grep", "("}, 2, "", "invalid pattern"},
 		{"missing pattern is exit 2 with usage", []string{"grep"}, 2, "", "usage: kuroko grep"},
@@ -248,7 +241,7 @@ func TestRunGrepSkippedUnreadableLogIsExit2EvenWhenOthersMatch(t *testing.T) {
 
 	code, stdout, stderr := runCLI(t, "-d", logDir, "grep", "hit")
 
-	if code != 2 || stdout != filepath.FromSlash("ssh/b/20260101_000000_ssh_b.log:1:hit\n") || !strings.Contains(stderr, filepath.FromSlash("warning: skipping ssh/a/20260101_000000_ssh_a.log.gz")) {
+	if code != 2 || stdout != "ssh/b/20260101_000000_ssh_b.log:1:hit\n" || !strings.Contains(stderr, "warning: skipping ssh/a/20260101_000000_ssh_a.log.gz") {
 		t.Fatalf("grep = %d, %q, %q; want 2, the match, and a skip warning", code, stdout, stderr)
 	}
 }

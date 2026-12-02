@@ -7,9 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"syscall"
 	"time"
-
-	"github.com/nagayon-935/kuroko/internal/filelock"
 )
 
 // abandonedLogAge is how long a log without a completion footer must have
@@ -117,12 +116,12 @@ func RotateLogs(logDir string, maxAgeDays int, maxTotalSizeMB int) error {
 
 // removeRotationCandidate returns whether to drop this file from the size total.
 func removeRotationCandidate(path string, idle time.Duration) (bool, error) {
-	f, err := openRotationCandidate(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return true, nil
 	}
 	defer f.Close()
-	lockErr := filelock.Try(f)
+	lockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	identified, finished := RotationMetadata(f)
 	if !identified {
 		return true, nil
@@ -130,7 +129,7 @@ func removeRotationCandidate(path string, idle time.Duration) (bool, error) {
 	if lockErr != nil || (!finished && idle < abandonedLogAge) {
 		return false, nil
 	}
-	if err := filelock.RemoveLocked(f); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return false, fmt.Errorf("remove %s: %w", path, err)
 	}
 	return true, nil

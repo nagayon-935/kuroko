@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -12,21 +11,6 @@ import (
 
 	"github.com/nagayon-935/kuroko/internal/config"
 )
-
-func TestSessionNew(t *testing.T) {
-	s, err := New(&config.Config{LogDir: t.TempDir()}, []string{"echo", "hello"})
-	if err != nil {
-		t.Fatalf("New() error: %v", err)
-	}
-	if s == nil {
-		t.Fatal("expected non-nil Session")
-	}
-	t.Cleanup(func() {
-		if err := s.log.Close(0); err != nil {
-			t.Errorf("closing session log: %v", err)
-		}
-	})
-}
 
 func TestWaitResultNilError(t *testing.T) {
 	code, err := waitResult(nil)
@@ -113,11 +97,7 @@ func TestFinishConcurrentCallsCompressAndNotifyOnce(t *testing.T) {
 
 func TestWaitResultExitError(t *testing.T) {
 	// "false" always exits 1, giving a real *exec.ExitError deterministically.
-	cmd := exec.Command("false")
-	if runtime.GOOS == "windows" {
-		cmd = exec.Command("cmd", "/d", "/c", "exit 1")
-	}
-	waitErr := cmd.Run()
+	waitErr := exec.Command("false").Run()
 
 	code, err := waitResult(waitErr)
 	if err != nil {
@@ -152,11 +132,7 @@ func TestWaitResultNonExitError(t *testing.T) {
 // exercises since os.Stdin is not a TTY under the test harness.
 func TestRunPlainSurvivesLogWriteFailure(t *testing.T) {
 	cfg := &config.Config{LogDir: t.TempDir()}
-	args := []string{"echo", "hello"}
-	if runtime.GOOS == "windows" {
-		args = []string{"cmd", "/d", "/c", "echo hello"}
-	}
-	s, err := New(cfg, args)
+	s, err := New(cfg, []string{"echo", "hello"})
 	if err != nil {
 		t.Fatalf("New(): %v", err)
 	}

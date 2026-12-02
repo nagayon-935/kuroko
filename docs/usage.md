@@ -22,8 +22,6 @@ kuroko -d ~/work/logs ssh user@hostname
 - **SSH** は `~/.ssh/config` と `Include` 先にある具体的な `Host` エイリアスを一覧に表示し、選択中の設定とファイル位置をプレビューします。接続時の設定評価は SSH が行います。
 - **screen** は macOS の `/dev/tty.usb*`、Linux の `/dev/ttyUSB*`・`/dev/ttyACM*` を一覧に表示します。該当する機器がなければ、起動時は SSH のホスト選択に進みます。通信速度の既定値は `115200` です。
 
-Windows では SSH の接続先だけが一覧に表示されます。
-
 文字を入力して候補をあいまい検索し、矢印キーで移動、Enter で確定します。`Ctrl+U` で検索をクリア、`Ctrl+N` で手入力、`Ctrl+B` で戻る、`Ctrl+C` で中止します。プレビューは PageUp / PageDown でスクロールできます。
 
 ## ログの閲覧と活用
@@ -70,7 +68,7 @@ PROMPT=$'%{\e]133;A\a%}'"$PROMPT"$'%{\e]133;B\a%}'
 
 ### 保存先と保管
 
-ログの保存先は `--log-dir`、`KUROKO_LOG_DIR`、設定ファイルの `log_dir`、既定値の順に優先します。既定の保存先は `~/.kuroko/logs/` です。配下に `ssh/<host>/`、`screen/<device>/`、`bash/` などのフォルダを作り、ファイル名に開始日時を付けます。macOS / Linux ではディレクトリは `0700`、ログは `0600` で新規作成されます。Windows ではディレクトリとログのアクセス権は保存先の Windows ACL に従います。
+ログの保存先は `--log-dir`、`KUROKO_LOG_DIR`、設定ファイルの `log_dir`、既定値の順に優先します。既定の保存先は `~/.kuroko/logs/` です。配下に `ssh/<host>/`、`screen/<device>/`、`bash/` などのフォルダを作り、ファイル名に開始日時を付けます。ディレクトリは `0700`、ログは `0600` で新規作成されます。
 
 次の例では、セッション終了時に 1 MiB 以上のログを gzip 圧縮し、30 日を超えたログや総容量 1,024 MiB を超過した分を古い順に削除します。
 
@@ -143,7 +141,7 @@ kuroko migrate
 
 ## シェル補完とソースビルド
 
-補完を有効にすると、サブコマンド、オプション、ログファイル名、SSH の接続先などを TAB で入力できます。Windows の PowerShell / cmd.exe 向けの補完はありません。
+補完を有効にすると、サブコマンド、オプション、ログファイル名、SSH の接続先などを TAB で入力できます。
 
 ```bash
 # bash の現在のセッション。毎回読み込むには ~/.bashrc に追加

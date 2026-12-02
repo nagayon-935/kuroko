@@ -4,10 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"strings"
-
-	"github.com/nagayon-935/kuroko/internal/commandname"
 )
 
 // LogSubdir groups by the command and typed target, without SSH resolution.
@@ -19,7 +16,7 @@ func LogSubdir(args []string) string {
 }
 
 func LogSubdirFor(command, target string) string {
-	command = commandname.Base(command)
+	command = filepath.Base(command)
 	kind := safeComponent(command)
 	switch command {
 	case "ssh":
@@ -50,15 +47,6 @@ func safeComponent(value string) string {
 		}
 	}
 	encoded := b.String()
-	if runtime.GOOS == "windows" {
-		if strings.HasSuffix(encoded, ".") {
-			trimmed := strings.TrimRight(encoded, ".")
-			encoded = trimmed + strings.Repeat("%2E", len(encoded)-len(trimmed))
-		}
-		if !filepath.IsLocal(encoded) {
-			encoded = fmt.Sprintf("%%%02X%s", encoded[0], encoded[1:])
-		}
-	}
 	if len(encoded) > 180 {
 		encoded = fmt.Sprintf("%s-%x", encoded[:150], sha256.Sum256([]byte(value)))
 	}

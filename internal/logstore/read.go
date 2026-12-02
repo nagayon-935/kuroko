@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/nagayon-935/kuroko/internal/filelock"
 )
 
 const metadataWindow = 8192
@@ -25,7 +23,7 @@ func Open(path string) (io.ReadCloser, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular log file: %s", path)
 	}
-	f, err := OpenPlain(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -39,10 +37,6 @@ func Open(path string) (io.ReadCloser, error) {
 	}
 	return &gzipLog{Reader: gr, file: f}, nil
 }
-
-// OpenPlain opens a plain log with delete sharing on Windows so that
-// compression and retention can run while a reader catches up.
-func OpenPlain(path string) (*os.File, error) { return filelock.OpenShared(path) }
 
 type gzipLog struct {
 	*gzip.Reader

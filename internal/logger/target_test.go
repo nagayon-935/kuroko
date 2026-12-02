@@ -3,7 +3,6 @@ package logger
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -67,9 +66,6 @@ func TestExtractSSHResolveOptions(t *testing.T) {
 }
 
 func TestTargetDetailsSSHOptions(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("test uses a POSIX shell script as an executable")
-	}
 	dir := t.TempDir()
 	const script = `#!/bin/sh
 if [ "$#" -eq 5 ] && [ "$1" = -G ] && [ "$2" = -F ] && [ "$4" = -- ] && [ "$5" = edge ]; then

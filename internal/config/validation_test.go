@@ -34,7 +34,6 @@ func TestInspectValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
-			t.Setenv("USERPROFILE", home)
 			t.Setenv("KUROKO_NOTIFIER", tt.notifierEnv)
 			paths := PathsForHome(home)
 			if err := os.MkdirAll(paths.Directory, 0700); err != nil {

@@ -285,7 +285,7 @@ func TestNestedStorageCompletion(t *testing.T) {
 		ctx  []string
 		want []string
 	}{
-		{[]string{"view"}, []string{filepath.ToSlash(relative), "--last", "--follow", "-f", "--line"}},
+		{[]string{"view"}, []string{relative, "--last", "--follow", "-f", "--line"}},
 		{[]string{"logs"}, []string{"--info"}},
 		{[]string{"logs", "--info"}, nil},
 		{[]string{"migrate"}, []string{"--from"}},

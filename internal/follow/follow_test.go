@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -350,13 +349,6 @@ func TestFollowReturnsWhenPathIsReplacedByAnotherFile(t *testing.T) {
 
 	repl := filepath.Join(dir, "new.log")
 	writeFile(t, repl, "a different, longer log that must not be followed\n")
-	if runtime.GOOS == "windows" {
-		// MoveFileEx cannot replace an open destination even when that
-		// handle shares delete access. The open log can be moved aside.
-		if err := os.Rename(path, filepath.Join(dir, "old.log")); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := os.Rename(repl, path); err != nil {
 		t.Fatal(err)
 	}

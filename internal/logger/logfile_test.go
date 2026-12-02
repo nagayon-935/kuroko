@@ -3,7 +3,6 @@ package logger
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -110,9 +109,6 @@ func TestCreateLogFileSkipsDanglingSymlink(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "missing")
 	if err := os.Symlink(target, filepath.Join(dir, "session.log")); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skipf("Windows symlink creation unavailable: %v", err)
-		}
 		t.Fatal(err)
 	}
 	f, err := createLogFile(dir, "session.log")

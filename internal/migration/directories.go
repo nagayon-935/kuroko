@@ -1,15 +1,15 @@
 package migration
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/nagayon-935/kuroko/internal/config"
-	"github.com/nagayon-935/kuroko/internal/filelock"
 	"github.com/nagayon-935/kuroko/internal/logstore"
 )
 
@@ -40,7 +40,7 @@ func lockMigration(directory string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := filelock.Try(lock); err != nil {
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lock.Close()
 		return nil, fmt.Errorf("another migration is running: %w", err)
 	}
@@ -60,7 +60,7 @@ func cleanupSources(sources []string, legacyDirectory string) (bool, error) {
 		}
 	}
 	// Only remove the known legacy application directory when it is empty.
-	if err := os.Remove(legacyDirectory); err != nil && !os.IsNotExist(err) && !isDirectoryNotEmpty(err) {
+	if err := os.Remove(legacyDirectory); err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTEMPTY) {
 		return remaining, err
 	}
 	return remaining, nil
@@ -84,15 +84,6 @@ func removeEmptyTree(root string) error {
 			return err
 		}
 		if e.IsDir() {
-			if runtime.GOOS == "windows" {
-				info, err := e.Info()
-				if err != nil {
-					return err
-				}
-				if filelock.IsReparsePoint(info) {
-					return filepath.SkipDir
-				}
-			}
 			dirs = append(dirs, path)
 		}
 		return nil
@@ -101,7 +92,7 @@ func removeEmptyTree(root string) error {
 		return err
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {
-		if err := os.Remove(dirs[i]); err != nil && !os.IsNotExist(err) && !isDirectoryNotEmpty(err) {
+		if err := os.Remove(dirs[i]); err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTEMPTY) {
 			return err
 		}
 	}

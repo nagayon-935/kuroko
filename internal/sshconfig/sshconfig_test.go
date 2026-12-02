@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -41,13 +40,11 @@ Host evil`+"\u202e"+`host
 	if err := os.MkdirAll(filepath.Join(home, ".ssh", "conf.d", "subdir"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(home, ".ssh", "config"), filepath.Join(home, ".ssh", "conf.d", "loop")); err != nil && runtime.GOOS != "windows" {
+	if err := os.Symlink(filepath.Join(home, ".ssh", "config"), filepath.Join(home, ".ssh", "conf.d", "loop")); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" {
-		if err := os.Symlink("/dev/null", filepath.Join(home, ".ssh", "conf.d", "devnull")); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Symlink("/dev/null", filepath.Join(home, ".ssh", "conf.d", "devnull")); err != nil {
+		t.Fatal(err)
 	}
 	hosts, err := Hosts(home)
 	if err != nil {

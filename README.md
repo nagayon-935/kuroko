@@ -18,7 +18,9 @@
 
 ## インストール
 
-対応 OS は macOS / Linux / Windows（Windows 10 バージョン 1809 以降）です。Go を使える環境では `go install` が手軽です。Go を入れていない macOS / Linux では、GitHub Releases のビルド済みバイナリを使えます。Windows では[ソースからビルド](#ソースからビルドしてインストール)してください。
+Go を使える環境では `go install` が手軽です。Go を入れていない macOS / Linux では、GitHub Releases のビルド済みバイナリを使えます。
+
+Windows で動作させたい場合は、WSL 上での実行をお願いします。
 
 ### Go でインストール
 
@@ -58,7 +60,7 @@ tar -xzf kuroko_*.tar.gz kuroko &&
 
 ### ソースからビルドしてインストール
 
-macOS / Linux では Git、Go 1.26 以上、Make が必要です。`make install` はビルドしたバイナリを `~/.local/bin/kuroko` に配置します。
+Git、Go 1.26 以上、Make が必要です。`make install` はビルドしたバイナリを `~/.local/bin/kuroko` に配置します。
 
 ```bash
 git clone https://github.com/nagayon-935/kuroko.git
@@ -66,41 +68,9 @@ cd kuroko
 make install
 ```
 
-Windows では Git と Go 1.26 以上が必要です。PowerShell で次のコマンドを実行し、ビルドした `kuroko.exe` を `$HOME\.local\bin` に配置します。
-
-```powershell
-git clone https://github.com/nagayon-935/kuroko.git
-cd kuroko
-go build -o kuroko.exe ./cmd/kuroko
-$bin = "$HOME\.local\bin"
-New-Item -ItemType Directory -Force -Path $bin | Out-Null
-Copy-Item -LiteralPath .\kuroko.exe -Destination $bin -Force
-```
-
-ビルドした `kuroko.exe` はコード署名されていないため、Smart App Control が有効な環境では実行がブロックされることがあります。[Smart App Control のしくみ](https://support.microsoft.com/ja-jp/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)
-
-同じ PowerShell で、既存の項目を残したままユーザーの `Path` に `$bin` を追加します。
-
-```powershell
-$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
-try {
-    $userPath = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
-    if ($null -eq $userPath) {
-        $key.SetValue('Path', $bin, 'String')
-    } elseif (($userPath -split ';') -notcontains $bin) {
-        $newPath = (@($userPath, $bin) | Where-Object { $_ }) -join ';'
-        $key.SetValue('Path', $newPath, $key.GetValueKind('Path'))
-    }
-} finally {
-    $key.Close()
-}
-```
-
-端末を開き直して `kuroko --version` を実行します。`Path` の変更が反映されない場合は、Windows にサインインし直してから端末を開きます。
-
 ### PATH の設定と動作確認
 
-macOS / Linux での配布バイナリと `make install` の配置先は `~/.local/bin` です。`go install` で導入した場合は、以下の設定例の `$HOME/.local/bin` を `go env GOBIN` で表示されるディレクトリに置き換えます。空の場合は `go env GOPATH` で表示されるディレクトリの `bin` を使います。
+配布バイナリと `make install` の配置先は `~/.local/bin` です。`go install` で導入した場合は、以下の設定例の `$HOME/.local/bin` を `go env GOBIN` で表示されるディレクトリに置き換えます。空の場合は `go env GOPATH` で表示されるディレクトリの `bin` を使います。
 
 zsh / bash では、次の1行を `~/.zshrc` または `~/.bashrc` に追加し、端末を開き直します。
 
@@ -129,15 +99,6 @@ kuroko screen /dev/ttyUSB0 115200
 端末で `kuroko` だけを実行すると、接続先を選ぶ画面が開きます。
 
 ログの既定の保存先は `~/.kuroko/logs/` です。セッションごとに場所を変える場合は `kuroko -d ~/work/logs ssh user@hostname` を使います。
-
-### Windows で記録する
-
-```powershell
-kuroko powershell
-kuroko ssh user@hostname
-```
-
-SSH 接続には `ssh.exe` が必要です。バッチファイル（`.bat` / `.cmd`）は `kuroko cmd.exe /c .\example.bat` のように `cmd.exe` 経由で実行します。COM ポートの自動検出と PowerShell / cmd.exe 向けの補完はありません。
 
 ### エイリアスで普段の接続を記録する
 

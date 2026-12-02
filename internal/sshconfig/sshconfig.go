@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"unicode"
@@ -167,7 +166,7 @@ func (r *sshConfigReader) readIncludes(patterns []string) error {
 		if pattern == "~" {
 			continue
 		}
-		if len(pattern) >= 2 && pattern[0] == '~' && os.IsPathSeparator(pattern[1]) {
+		if strings.HasPrefix(pattern, "~/") {
 			pattern = filepath.Join(r.home, pattern[2:])
 		} else if !filepath.IsAbs(pattern) {
 			pattern = filepath.Join(r.home, ".ssh", pattern)
@@ -213,9 +212,6 @@ func (s *fieldScanner) flush() {
 
 func (s *fieldScanner) step(c rune) bool {
 	if s.escaped {
-		if runtime.GOOS == "windows" && (!strings.ContainsRune("\\ \t#'\"=", c) || (c == '\\' && s.word.Len() == 0)) {
-			s.word.WriteByte('\\')
-		}
 		s.word.WriteRune(c)
 		s.escaped = false
 		return true

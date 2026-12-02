@@ -3,7 +3,6 @@ package logger
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -51,7 +50,7 @@ func TestLoggerCreatesPrivateTargetDirectories(t *testing.T) {
 	}
 	for _, dir := range []string{filepath.Join(root, "ssh"), filepath.Join(root, "ssh", "edgeSW03")} {
 		info, err := os.Stat(dir)
-		if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) {
+		if err != nil || info.Mode().Perm() != 0o700 {
 			t.Fatalf("permissions for %s: %v", dir, err)
 		}
 	}
@@ -61,9 +60,6 @@ func TestLoggerRefusesSymlinkedTargetDirectory(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(root, "ssh")); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skipf("Windows symlink creation unavailable: %v", err)
-		}
 		t.Fatal(err)
 	}
 	if _, err := New(root, []string{"ssh", "router"}, false); err == nil {

@@ -3,9 +3,9 @@ package completion
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
-	"github.com/nagayon-935/kuroko/internal/commandname"
 	"github.com/nagayon-935/kuroko/internal/config"
 	"github.com/nagayon-935/kuroko/internal/sshconfig"
 )
@@ -49,7 +49,7 @@ func Write(w io.Writer, ctx []string, cfg *config.Config, home string) error {
 // arguments. Only ssh destinations are known; everything else is left to
 // the shell (bash-completion's delegation, or filename completion).
 func wrappedCandidates(command string, args []string, home string) []string {
-	if commandname.Base(command) != "ssh" || home == "" || !sshWantsDestination(args) {
+	if filepath.Base(command) != "ssh" || home == "" || !sshWantsDestination(args) {
 		return nil
 	}
 	hosts, _ := sshconfig.Hosts(home) // partial results are still useful

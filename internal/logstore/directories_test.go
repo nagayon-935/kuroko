@@ -3,7 +3,6 @@ package logstore
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -36,7 +35,7 @@ func TestEnsureSubdirCreatesPrivateNestedDirectories(t *testing.T) {
 			if err != nil || !info.IsDir() {
 				t.Fatalf("result is not a directory: %v", err)
 			}
-			if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o700 {
+			if perm := info.Mode().Perm(); perm != 0o700 {
 				t.Errorf("perm = %o, want 700", perm)
 			}
 		})
@@ -122,9 +121,6 @@ func TestEnsureSubdirRejectsNonDirectoryComponents(t *testing.T) {
 }
 
 func TestEnsureSubdirPermissionDenied(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("chmod does not control Windows directory ACLs")
-	}
 	if os.Geteuid() == 0 {
 		t.Skip("permission checks do not apply to root")
 	}

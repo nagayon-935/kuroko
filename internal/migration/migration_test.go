@@ -6,13 +6,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/nagayon-935/kuroko/internal/config"
-	"github.com/nagayon-935/kuroko/internal/filelock"
 	"github.com/nagayon-935/kuroko/internal/logstore"
 )
 
@@ -57,7 +56,6 @@ func absent(t *testing.T, path string) {
 func TestMigrationVerifiesMovesAndPreservesSettings(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
 	t.Setenv("KUROKO_LOG_DIR", "")
 	t.Setenv("KUROKO_NOTIFIER", "")
 	t.Setenv("KUROKO_WEBHOOK_URL", "")
@@ -95,7 +93,7 @@ func TestMigrationVerifiesMovesAndPreservesSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) || !info.ModTime().Equal(when) {
+	if info.Mode().Perm() != 0o600 || !info.ModTime().Equal(when) {
 		t.Fatalf("metadata not preserved: %+v", info)
 	}
 	cfg, err := config.Resolve(config.Options{})
@@ -221,7 +219,7 @@ func TestMigrationRefusesActiveSessionAndSymlink(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer f.Close()
-				if err := filelock.Try(f); err != nil {
+				if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -230,9 +228,6 @@ func TestMigrationRefusesActiveSessionAndSymlink(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.Symlink(real, old); err != nil {
-					if runtime.GOOS == "windows" {
-						t.Skipf("Windows symlink creation unavailable: %v", err)
-					}
 					t.Fatal(err)
 				}
 			}
@@ -285,9 +280,6 @@ func TestMigrationRefusesAliasedDestinationRoot(t *testing.T) {
 	put(t, filepath.Join(root, "one.log"), data)
 	alias := filepath.Join(home, "alias")
 	if err := os.Symlink(app, alias); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skipf("Windows symlink creation unavailable: %v", err)
-		}
 		t.Fatal(err)
 	}
 	if _, err := Run(home, filepath.Join(alias, "logs")); err == nil {

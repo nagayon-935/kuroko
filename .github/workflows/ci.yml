@@ -45,25 +45,6 @@ jobs:
         with:
           path-to-profile: coverage.out
 
-  windows:
-    name: Test (Windows)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.26'
-          cache: true
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Build
-        run: go build ./...
-
-      - name: Run tests
-        run: go test ./...
-
   lint:
     name: Lint
     runs-on: ubuntu-latest

@@ -278,7 +278,7 @@ func TestViewerDrawInSearch(t *testing.T) {
 
 // TestViewerDrawEmpty exercises draw() with no commands (empty viewer).
 func TestViewerDrawEmpty(t *testing.T) {
-	v := &Viewer{logPath: os.DevNull}
+	v := &Viewer{logPath: "/dev/null"}
 	v.draw()
 }
 

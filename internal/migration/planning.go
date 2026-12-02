@@ -4,11 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/nagayon-935/kuroko/internal/config"
-	"github.com/nagayon-935/kuroko/internal/filelock"
 	"github.com/nagayon-935/kuroko/internal/logger"
 	"github.com/nagayon-935/kuroko/internal/logstore"
 )
@@ -67,7 +65,7 @@ func planRawCompanions(logs []transfer, reserved map[string][32]byte) ([]transfe
 			return nil, err
 		}
 		if reserved != nil {
-			reserved[reservationKey(destination)] = data.hash
+			reserved[destination] = data.hash
 		}
 		companions = append(companions, transfer{source: raw, destination: destination, sourceHash: data.hash, targetHash: data.hash, modified: data.modified})
 	}
@@ -82,7 +80,7 @@ func planLogs(source, app string, reserved map[string][32]byte) ([]transfer, err
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() || filelock.IsReparsePoint(info) {
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("legacy log root is not a real directory: %s", source)
 	}
 	entries, err := logstore.ListLogFiles(source)
@@ -117,17 +115,10 @@ func planLogs(source, app string, reserved map[string][32]byte) ([]transfer, err
 		if err != nil {
 			return nil, err
 		}
-		reserved[reservationKey(target)] = data.hash
+		reserved[target] = data.hash
 		plans = append(plans, transfer{source: path, destination: target, sourceHash: data.hash, targetHash: data.hash, modified: data.modified})
 	}
 	return plans, nil
-}
-
-func reservationKey(path string) string {
-	if runtime.GOOS == "windows" {
-		return strings.ToUpper(path)
-	}
-	return path
 }
 
 func freeDestination(path string, want [32]byte, reserved map[string][32]byte) (string, error) {
@@ -143,7 +134,7 @@ func freeDestination(path string, want [32]byte, reserved map[string][32]byte) (
 		if i > 0 {
 			candidate = fmt.Sprintf("%s_migrated_%d%s", base, i, ext)
 		}
-		if _, ok := reserved[reservationKey(candidate)]; ok {
+		if _, ok := reserved[candidate]; ok {
 			continue
 		}
 		data, err := fingerprint(candidate)

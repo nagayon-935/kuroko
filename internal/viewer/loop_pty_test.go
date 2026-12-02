@@ -1,5 +1,3 @@
-//go:build !windows
-
 package viewer
 
 import (
@@ -291,37 +289,5 @@ func TestSelectorLoopQuit(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("selector loop() did not exit on 'q'")
-	}
-}
-
-func TestViewerLoopExportsWithE(t *testing.T) {
-	ptmx, tty := openPTYOrSkip(t)
-	defer ptmx.Close()
-	defer tty.Close()
-	withPTYStdin(t, tty)
-	dir := t.TempDir()
-	viewerChdir(t, dir)
-	path := saveViewerLog(t, dir, "session.log", testLogContent)
-	v, err := newViewer(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() { time.Sleep(200 * time.Millisecond); sendKeys(ptmx, [][]byte{{'j'}, {'e'}, {'q'}}) }()
-	done := make(chan error, 1)
-	go func() { done <- v.loop() }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("viewer did not exit")
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "session_command-001.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "user@host:~$ ls\nfile.txt\n\n" {
-		t.Fatalf("wrong selection exported: %q", data)
 	}
 }

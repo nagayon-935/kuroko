@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/nagayon-935/kuroko/internal/commandname"
 	"github.com/nagayon-935/kuroko/internal/logstore"
 )
 
@@ -79,7 +79,7 @@ func New(logDir string, args []string, redactionEnabled bool) (*Logger, error) {
 		file:         f,
 		buf:          buf,
 		Path:         path,
-		logAltScreen: len(args) > 0 && commandname.Base(args[0]) == "screen",
+		logAltScreen: len(args) > 0 && filepath.Base(args[0]) == "screen",
 		term:         newTerminal(buf, redactionEnabled, isNetworkSessionCommand(args)),
 	}
 

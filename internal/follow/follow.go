@@ -47,7 +47,7 @@ func Follow(ctx context.Context, path string, w io.Writer, opt Options) error {
 	if strings.HasSuffix(path, ".gz") {
 		return copyAll(ctx, path, w)
 	}
-	f, err := logstore.OpenPlain(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("opening log: %w", err)
 	}
@@ -131,17 +131,11 @@ func (d *drainer) gone(path string) (bool, error) {
 	if fi.Size() < d.total {
 		return true, nil // truncated: the offset points past the new end
 	}
-	if deletePending(d.f) {
-		return true, d.drain()
-	}
 	pi, err := os.Stat(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist) || (err == nil && !os.SameFile(fi, pi)):
 		return true, d.drain()
 	case err != nil:
-		if deletePending(d.f) {
-			return true, d.drain()
-		}
 		return false, fmt.Errorf("checking log path: %w", err)
 	}
 	return false, nil
