@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -126,6 +127,9 @@ func TestResolveLogFile(t *testing.T) {
 			arg:  name,
 			setupCwd: func(t *testing.T, cwd string) {
 				if err := os.Symlink("does-not-exist", filepath.Join(cwd, name)); err != nil {
+					if runtime.GOOS == "windows" {
+						t.Skipf("Windows symlink creation unavailable: %v", err)
+					}
 					t.Fatalf("Symlink: %v", err)
 				}
 			},
@@ -136,6 +140,9 @@ func TestResolveLogFile(t *testing.T) {
 			arg:  name,
 			setupCwd: func(t *testing.T, cwd string) {
 				if err := os.Symlink(name, filepath.Join(cwd, name)); err != nil {
+					if runtime.GOOS == "windows" {
+						t.Skipf("Windows symlink creation unavailable: %v", err)
+					}
 					t.Fatalf("Symlink: %v", err)
 				}
 			},

@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nagayon-935/kuroko/internal/console"
 	"github.com/nagayon-935/kuroko/internal/sshconfig"
 	"github.com/nagayon-935/kuroko/internal/tui"
 	"golang.org/x/term"
@@ -36,6 +37,11 @@ func Run() ([]string, error) {
 		return nil, err
 	}
 	defer term.Restore(fd, state)
+	restore, err := console.EnableVTOutput(os.Stderr, false)
+	if err != nil {
+		return nil, err
+	}
+	defer restore()
 	fmt.Fprint(os.Stderr, "\x1b[?1049h\x1b[?25l")
 	defer fmt.Fprint(os.Stderr, "\x1b[?25h\x1b[?1049l")
 	args, err := choose(os.Stdin, os.Stderr, home, "/dev")

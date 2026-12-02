@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/nagayon-935/kuroko/internal/filelock"
 )
 
 // EnsureSubdir creates private directories under root, rejecting symlinks
 // and paths that could escape the selected storage root.
 func EnsureSubdir(root, relative string) (string, error) {
-	if filepath.IsAbs(relative) || relative == ".." || strings.HasPrefix(filepath.Clean(relative), ".."+string(filepath.Separator)) {
+	if filepath.IsAbs(relative) || filepath.VolumeName(relative) != "" || (len(relative) > 0 && os.IsPathSeparator(relative[0])) || relative == ".." || strings.HasPrefix(filepath.Clean(relative), ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("invalid storage subdirectory %q", relative)
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
@@ -30,7 +32,7 @@ func EnsureSubdir(root, relative string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		if !info.IsDir() || filelock.IsReparsePoint(info) {
 			return "", fmt.Errorf("storage directory is not a real directory: %s", current)
 		}
 	}

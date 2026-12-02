@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nagayon-935/kuroko/internal/commandname"
 	"github.com/nagayon-935/kuroko/internal/sshconfig"
 )
 
@@ -24,7 +26,7 @@ func TargetDetails(args []string) (address, hostname string) {
 		return "", ""
 	}
 	raw := TargetAddress(args)
-	switch filepath.Base(args[0]) {
+	switch commandname.Base(args[0]) {
 	case "ssh":
 		resolved := raw
 		if opts, ok := extractSSHResolveOptions(args[1:]); ok {
@@ -44,7 +46,7 @@ func TargetAddress(args []string) string {
 	if len(args) == 0 {
 		return ""
 	}
-	switch filepath.Base(args[0]) {
+	switch commandname.Base(args[0]) {
 	case "ssh":
 		return extractSSHTarget(args[1:])
 	case "screen":
@@ -60,7 +62,7 @@ func generateFilename(args []string) string {
 		return fmt.Sprintf("%s_unknown.log", ts)
 	}
 
-	cmd := filepath.Base(args[0])
+	cmd := commandname.Base(args[0])
 	// Use the typed host (address without user@) as the filename component so
 	// SSH aliases like "edgeSW03" are preserved instead of being replaced by
 	// the resolved IP from ssh -G.
@@ -189,6 +191,9 @@ func extractSSHTarget(args []string) string {
 func extractScreenTarget(args []string) string {
 	for _, arg := range args {
 		if !strings.HasPrefix(arg, "-") {
+			if runtime.GOOS == "windows" {
+				return filepath.Base(arg)
+			}
 			parts := strings.Split(arg, "/")
 			return parts[len(parts)-1]
 		}

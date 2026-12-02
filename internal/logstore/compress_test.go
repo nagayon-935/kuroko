@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -207,6 +208,9 @@ func TestCompressFileErrorBranches(t *testing.T) {
 		}
 	})
 	t.Run("temp file cannot be created in read-only directory", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("chmod does not control Windows directory ACLs")
+		}
 		if os.Geteuid() == 0 {
 			t.Skip("permission checks do not apply to root")
 		}

@@ -61,7 +61,7 @@ func TestSearchFindsMatchesInPlainAndGzipLogsInPathOrder(t *testing.T) {
 
 	matched, out, warn := search(t, dir, "down", Options{})
 
-	want := "ssh/a/20260101_000000_ssh_a.log.gz:1:link down\nssh/b/20260101_000000_ssh_b.log:2:link down\n"
+	want := filepath.FromSlash("ssh/a/20260101_000000_ssh_a.log.gz:1:link down\nssh/b/20260101_000000_ssh_b.log:2:link down\n")
 	if !matched || out != want || warn != "" {
 		t.Fatalf("got matched=%v out=%q warn=%q; want out %q", matched, out, warn, want)
 	}

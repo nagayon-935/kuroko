@@ -18,7 +18,7 @@
 
 ## インストール
 
-Go を使える環境では `go install` が手軽です。Go を入れていない macOS / Linux では、GitHub Releases のビルド済みバイナリを使えます。
+対応 OS は macOS / Linux / Windows（Windows 10 バージョン 1809 以降）です。Go を使える環境では `go install` が手軽です。Go を入れていない環境では、GitHub Releases のビルド済みバイナリを使えます。
 
 ### Go でインストール
 
@@ -30,12 +30,15 @@ go install github.com/nagayon-935/kuroko/cmd/kuroko@latest
 
 ### ビルド済みバイナリでインストール
 
-`uname -s` と `uname -m` で環境を確認し、対応するファイルを選びます。
+macOS / Linux では `uname -s` と `uname -m` で環境を確認し、対応するファイルを選びます。Windows では「設定」→「システム」→「バージョン情報」の「システムの種類」を確認します。x64 ベースのプロセッサなら `amd64`、ARM ベースの 64 ビットプロセッサなら `arm64` を選びます。
 
 | OS | `x86_64` | `arm64` / `aarch64` |
 |----|----------|---------------------|
 | macOS（Darwin） | `*_darwin_amd64.tar.gz` | `*_darwin_arm64.tar.gz` |
 | Linux | `*_linux_amd64.tar.gz` | `*_linux_arm64.tar.gz` |
+| Windows | `*_windows_amd64.zip` | `*_windows_arm64.zip` |
+
+#### macOS / Linux
 
 GitHub CLI（`gh`）が使える場合は、作業用ディレクトリで次のコマンドを実行すると、最新版のアーカイブと `checksums.txt` を取得できます。例は macOS arm64 です。環境に応じて、表のパターンを指定してください。
 
@@ -56,9 +59,56 @@ tar -xzf kuroko_*.tar.gz kuroko &&
   install -m 755 kuroko "$HOME/.local/bin/kuroko"
 ```
 
+#### Windows でビルド済みバイナリをインストール
+
+Windows 向けの `kuroko.exe` はコード署名されていません。Smart App Control が有効で、アプリの安全性を確認できない場合は実行がブロックされます。Microsoft Defender SmartScreen が警告を表示することもあります。[Smart App Control のしくみ](https://support.microsoft.com/ja-jp/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)
+
+GitHub CLI（`gh`）が使える Windows PowerShell 5.1 で、空の作業用ディレクトリから次のコマンドを実行します。例は x64 です。ARM64 では `$pattern` を `'*_windows_arm64.zip'` に置き換えます。
+
+```powershell
+$pattern = '*_windows_amd64.zip'
+gh release download --repo nagayon-935/kuroko --pattern $pattern --pattern 'checksums.txt'
+if ($LASTEXITCODE -ne 0) { throw 'ダウンロードに失敗しました。' }
+
+$archive = @(Get-ChildItem -File -Filter $pattern)
+if ($archive.Count -ne 1) { throw '対応する ZIP を 1 つだけ用意してください。' }
+$archive = $archive[0]
+$checksumPattern = '^([0-9a-fA-F]{64})\s+\*?' + [regex]::Escape($archive.Name) + '$'
+$checksum = @(Select-String -LiteralPath .\checksums.txt -Pattern $checksumPattern -ErrorAction Stop)
+if ($checksum.Count -ne 1) { throw 'checksums.txt に対応する行がありません。' }
+$actual = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
+if ($actual -ne $checksum[0].Matches[0].Groups[1].Value) {
+    throw 'SHA-256 が一致しません。'
+}
+
+Expand-Archive -LiteralPath $archive.FullName -DestinationPath . -ErrorAction Stop
+$bin = "$HOME\.local\bin"
+New-Item -ItemType Directory -Force -Path $bin -ErrorAction Stop | Out-Null
+Copy-Item -LiteralPath .\kuroko.exe -Destination $bin -Force -ErrorAction Stop
+```
+
+同じ PowerShell で、既存の項目を残したままユーザーの `Path` に `$bin` を追加します。
+
+```powershell
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+try {
+    $userPath = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+    if ($null -eq $userPath) {
+        $key.SetValue('Path', $bin, 'String')
+    } elseif (($userPath -split ';') -notcontains $bin) {
+        $newPath = (@($userPath, $bin) | Where-Object { $_ }) -join ';'
+        $key.SetValue('Path', $newPath, $key.GetValueKind('Path'))
+    }
+} finally {
+    $key.Close()
+}
+```
+
+端末を開き直して `kuroko --version` を実行します。`Path` の変更が反映されない場合は、Windows にサインインし直してから端末を開きます。
+
 ### ソースからビルドしてインストール
 
-Git、Go 1.26 以上、Make が必要です。`make install` はビルドしたバイナリを `~/.local/bin/kuroko` に配置します。
+macOS / Linux では Git、Go 1.26 以上、Make が必要です。`make install` はビルドしたバイナリを `~/.local/bin/kuroko` に配置します。
 
 ```bash
 git clone https://github.com/nagayon-935/kuroko.git
@@ -66,9 +116,15 @@ cd kuroko
 make install
 ```
 
+Windows では、Git で取得したリポジトリのルートで、Go 1.26 以上を使ってビルドします。
+
+```powershell
+go build -o kuroko.exe ./cmd/kuroko
+```
+
 ### PATH の設定と動作確認
 
-配布バイナリと `make install` の配置先は `~/.local/bin` です。`go install` で導入した場合は、以下の設定例の `$HOME/.local/bin` を `go env GOBIN` で表示されるディレクトリに置き換えます。空の場合は `go env GOPATH` で表示されるディレクトリの `bin` を使います。
+macOS / Linux での配布バイナリと `make install` の配置先は `~/.local/bin` です。`go install` で導入した場合は、以下の設定例の `$HOME/.local/bin` を `go env GOBIN` で表示されるディレクトリに置き換えます。空の場合は `go env GOPATH` で表示されるディレクトリの `bin` を使います。
 
 zsh / bash では、次の1行を `~/.zshrc` または `~/.bashrc` に追加し、端末を開き直します。
 
@@ -97,6 +153,15 @@ kuroko screen /dev/ttyUSB0 115200
 端末で `kuroko` だけを実行すると、接続先を選ぶ画面が開きます。
 
 ログの既定の保存先は `~/.kuroko/logs/` です。セッションごとに場所を変える場合は `kuroko -d ~/work/logs ssh user@hostname` を使います。
+
+### Windows で記録する
+
+```powershell
+kuroko powershell
+kuroko ssh user@hostname
+```
+
+SSH 接続には `ssh.exe` が必要です。バッチファイル（`.bat` / `.cmd`）は `kuroko cmd.exe /c .\example.bat` のように `cmd.exe` 経由で実行します。COM ポートの自動検出と PowerShell / cmd.exe 向けの補完はありません。
 
 ### エイリアスで普段の接続を記録する
 

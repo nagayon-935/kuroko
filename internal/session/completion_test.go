@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,12 @@ func TestWriteCompletionQuotesActualPath(t *testing.T) {
 		t.Fatal(b.String())
 	}
 	quote := strings.TrimSpace(strings.Split(b.String(), "[kuroko] view: kuroko view ")[1])
+	if runtime.GOOS == "windows" {
+		if want := "'" + strings.ReplaceAll(path, "'", "''") + "'"; quote != want {
+			t.Fatalf("view argument = %q; want %q", quote, want)
+		}
+		return
+	}
 	out, err := exec.Command("sh", "-c", "printf '%s' "+quote).Output()
 	if err != nil || string(out) != path {
 		t.Fatalf("view argument=%q,%v; want %q", out, err, path)

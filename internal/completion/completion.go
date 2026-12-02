@@ -4,6 +4,7 @@
 package completion
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -163,7 +164,7 @@ func logFileNames(logDir string) []string {
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
-		names = append(names, e.RelativePath)
+		names = append(names, filepath.ToSlash(e.RelativePath))
 	}
 	return names
 }

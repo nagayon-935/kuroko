@@ -59,7 +59,8 @@ func migrationSource(home string, paths config.Paths, configured, override strin
 		return source, fmt.Errorf("migration requires an absolute source directory: %s", source)
 	}
 	source = filepath.Clean(source)
-	if overlaps(source, paths.LogDirectory) || source == filepath.Clean(home) || source == string(filepath.Separator) {
+	fromHome, _ := filepath.Rel(home, source)
+	if overlaps(source, paths.LogDirectory) || fromHome == "." || filepath.Dir(source) == source {
 		return source, fmt.Errorf("source and destination must be separate log directories")
 	}
 	return source, nil

@@ -5,11 +5,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
-
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 
 // Completion messages go to stderr, keeping wrapped stdout usable in pipes.
 // Confirm the final path after compression and rotation before recommending it.

@@ -11,6 +11,7 @@ import (
 func TestLogsInfoDoesNotNeedTerminalOrCreateStorage(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("KUROKO_LOG_DIR", "")
 	root := filepath.Join(home, ".kuroko", "logs")
 	var stdout, stderr bytes.Buffer
@@ -33,6 +34,7 @@ func TestLogsInfoDoesNotNeedTerminalOrCreateStorage(t *testing.T) {
 func TestMigrationCommandUsesHomeAndDeletesVerifiedLegacy(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	old := filepath.Join(home, ".config", "kuroko")
 	if err := os.MkdirAll(filepath.Join(old, "logs"), 0o700); err != nil {
 		t.Fatal(err)

@@ -1,8 +1,6 @@
 package logger
 
-import (
-	"path/filepath"
-)
+import "github.com/nagayon-935/kuroko/internal/commandname"
 
 // PromptKind classifies the kind of prompt detected on a line.
 type PromptKind int
@@ -175,7 +173,7 @@ func isNetworkSessionCommand(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	switch filepath.Base(args[0]) {
+	switch commandname.Base(args[0]) {
 	case "ssh", "telnet", "screen", "cu", "minicom", "picocom":
 		return true
 	}

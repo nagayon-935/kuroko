@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -97,7 +98,11 @@ func TestFinishConcurrentCallsCompressAndNotifyOnce(t *testing.T) {
 
 func TestWaitResultExitError(t *testing.T) {
 	// "false" always exits 1, giving a real *exec.ExitError deterministically.
-	waitErr := exec.Command("false").Run()
+	cmd := exec.Command("false")
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/d", "/c", "exit 1")
+	}
+	waitErr := cmd.Run()
 
 	code, err := waitResult(waitErr)
 	if err != nil {
@@ -132,7 +137,11 @@ func TestWaitResultNonExitError(t *testing.T) {
 // exercises since os.Stdin is not a TTY under the test harness.
 func TestRunPlainSurvivesLogWriteFailure(t *testing.T) {
 	cfg := &config.Config{LogDir: t.TempDir()}
-	s, err := New(cfg, []string{"echo", "hello"})
+	args := []string{"echo", "hello"}
+	if runtime.GOOS == "windows" {
+		args = []string{"cmd", "/d", "/c", "echo hello"}
+	}
+	s, err := New(cfg, args)
 	if err != nil {
 		t.Fatalf("New(): %v", err)
 	}

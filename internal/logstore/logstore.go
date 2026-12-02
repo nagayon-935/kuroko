@@ -9,7 +9,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"github.com/nagayon-935/kuroko/internal/filelock"
 )
 
 // LogFile keeps the path used to open a log separate from its display path.
@@ -30,6 +33,18 @@ func ListLogFiles(dir string) ([]LogFile, error) {
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if runtime.GOOS == "windows" && (entry.IsDir() || (IsLogName(entry.Name()) && entry.Type().IsRegular())) {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if filelock.IsReparsePoint(info) {
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
 		}
 		if entry.IsDir() || !IsLogName(entry.Name()) || !entry.Type().IsRegular() {
 			return nil
@@ -56,7 +71,7 @@ func IsLogName(name string) bool {
 // Explicit ./, ../, absolute paths and unstat-able cwd paths keep precedence.
 func ResolveLogFile(arg string, logDir func() (string, error)) (string, error) {
 	cleaned := filepath.Clean(arg)
-	if filepath.IsAbs(arg) || cleaned != arg || arg == "." || arg == ".." || strings.HasPrefix(arg, ".."+string(filepath.Separator)) || !isNotExist(arg) {
+	if filepath.IsAbs(arg) || filepath.VolumeName(arg) != "" || (len(arg) > 0 && os.IsPathSeparator(arg[0])) || cleaned != filepath.FromSlash(arg) || arg == "." || arg == ".." || strings.HasPrefix(arg, ".."+string(filepath.Separator)) || !isNotExist(arg) {
 		return cleaned, nil
 	}
 	dir, err := logDir()

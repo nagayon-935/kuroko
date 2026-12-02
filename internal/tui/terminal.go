@@ -11,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/nagayon-935/kuroko/internal/console"
 	"golang.org/x/term"
 )
 
@@ -33,7 +34,8 @@ const (
 // Terminal is a stdin/stdout pair switched into raw mode on the alternate
 // screen. Close must be called to hand the terminal back to the shell.
 type Terminal struct {
-	state *term.State
+	state         *term.State
+	restoreOutput func()
 }
 
 // Open puts stdin into raw mode and switches stdout to the alternate screen
@@ -53,6 +55,7 @@ func (t *Terminal) Suspend() {
 	if t.state != nil {
 		_ = term.Restore(stdinFd(), t.state)
 		t.state = nil
+		t.restoreOutput()
 	}
 }
 
@@ -68,7 +71,13 @@ func (t *Terminal) Resume() error {
 	if err != nil {
 		return err
 	}
+	restore, err := console.EnableVTOutput(os.Stdout, false)
+	if err != nil {
+		_ = term.Restore(stdinFd(), state)
+		return err
+	}
 	t.state = state
+	t.restoreOutput = restore
 	_, _ = os.Stdout.Write([]byte(enterSeq))
 	time.Sleep(settleDelay)
 	return nil
@@ -84,7 +93,7 @@ func (t *Terminal) Close() {
 // Size returns the terminal size, falling back to 80x24 when it cannot be
 // determined (e.g. stdin is not a terminal).
 func Size() (width, height int) {
-	width, height, _ = term.GetSize(stdinFd())
+	width, height, _ = console.Size(os.Stdin, os.Stdout)
 	if width <= 0 || height <= 0 {
 		return defaultWidth, defaultHeight
 	}

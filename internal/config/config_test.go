@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -11,6 +12,7 @@ import (
 func TestLoadDefaults(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("KUROKO_LOG_DIR", "")
 	t.Setenv("KUROKO_NOTIFIER", "")
 	t.Setenv("KUROKO_WEBHOOK_URL", "")
@@ -32,6 +34,7 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadEnvOverride(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 	customDir := filepath.Join(tmp, "custom-logs")
 	t.Setenv("KUROKO_LOG_DIR", customDir)
 
@@ -47,6 +50,7 @@ func TestLoadEnvOverride(t *testing.T) {
 func TestLoadFlagOverride(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("KUROKO_LOG_DIR", filepath.Join(tmp, "env-logs"))
 
 	flagDir := filepath.Join(tmp, "flag-logs")
@@ -63,6 +67,7 @@ func TestLoadFlagOverride(t *testing.T) {
 func TestLoadConfigFile(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("KUROKO_LOG_DIR", "")
 
 	configDir := filepath.Join(tmp, ".config", "kuroko")
@@ -89,6 +94,7 @@ func TestPriorityOrder(t *testing.T) {
 	// flag > env > config.json > default
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 
 	// config.json
 	configDir := filepath.Join(tmp, ".config", "kuroko")
@@ -116,6 +122,7 @@ func TestPriorityOrder(t *testing.T) {
 func TestLogDirPermissions(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("KUROKO_LOG_DIR", "")
 
 	cfg, err := Load(Options{})
@@ -127,7 +134,7 @@ func TestLogDirPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat(%q) error: %v", cfg.LogDir, err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o700 {
+	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o700 {
 		t.Errorf("LogDir permissions = %04o, want 0700", perm)
 	}
 }
@@ -135,6 +142,7 @@ func TestLogDirPermissions(t *testing.T) {
 func TestLoadEnvNotifier(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("KUROKO_LOG_DIR", "")
 	t.Setenv("KUROKO_NOTIFIER", "discord")
 	t.Setenv("KUROKO_WEBHOOK_URL", "https://example.com/webhook")
@@ -154,6 +162,7 @@ func TestLoadEnvNotifier(t *testing.T) {
 func TestLoadInvalidJSON(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("KUROKO_LOG_DIR", "")
 
 	configDir := filepath.Join(tmp, ".config", "kuroko")
@@ -173,6 +182,7 @@ func TestLoadInvalidJSON(t *testing.T) {
 func TestResolveDoesNotCreateLogDir(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("KUROKO_LOG_DIR", "")
 	logDir := filepath.Join(tmp, "absent")
 
@@ -192,6 +202,7 @@ func TestResolveDoesNotCreateLogDir(t *testing.T) {
 func TestResolveReportsMalformedConfig(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("KUROKO_LOG_DIR", "")
 	configDir := filepath.Join(tmp, ".config", "kuroko")
 	if err := os.MkdirAll(configDir, 0o700); err != nil {
@@ -207,7 +218,9 @@ func TestResolveReportsMalformedConfig(t *testing.T) {
 }
 
 func TestResolveReportsUnreadableConfig(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	path := filepath.Join(os.Getenv("HOME"), ".config", "kuroko", "config.json")
 	// A directory gives a deterministic read failure even when run as root.
 	if err := os.MkdirAll(path, 0o700); err != nil {
@@ -221,6 +234,7 @@ func TestResolveReportsUnreadableConfig(t *testing.T) {
 func TestResolvePrefersNewConfigAndKeepsLegacyReadOnly(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("KUROKO_LOG_DIR", "")
 	t.Setenv("KUROKO_NOTIFIER", "")
 	oldDir := filepath.Join(home, ".config", "kuroko")
@@ -281,6 +295,7 @@ func TestResolveNotifierOptions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			paths := PathsForHome(home)
 			if err := os.MkdirAll(paths.Directory, 0700); err != nil {
 				t.Fatal(err)

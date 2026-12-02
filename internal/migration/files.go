@@ -7,8 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
+
+	"github.com/nagayon-935/kuroko/internal/filelock"
 )
 
 type snapshot struct {
@@ -17,11 +18,10 @@ type snapshot struct {
 }
 
 func openLocked(path string) (*os.File, error) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenNoFollow(path)
 	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+		return nil, err
 	}
-	f := os.NewFile(uintptr(fd), path)
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		f.Close()
@@ -30,7 +30,7 @@ func openLocked(path string) (*os.File, error) {
 		}
 		return nil, fmt.Errorf("not a regular file: %s", path)
 	}
-	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := filelock.Try(f); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("file is in use; close the session before migrating %s: %w", path, err)
 	}
@@ -100,8 +100,8 @@ func copyVerified(p transfer) error {
 	if err != nil {
 		return err
 	}
-	defer tmp.Close()
 	defer os.Remove(tmp.Name())
+	defer tmp.Close()
 	h := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(tmp, h), input); err != nil {
 		return err
@@ -109,7 +109,7 @@ func copyVerified(p transfer) error {
 	if !bytes.Equal(h.Sum(nil), p.targetHash[:]) {
 		return fmt.Errorf("copy checksum mismatch: %s", p.source)
 	}
-	if err := os.Chtimes(tmp.Name(), p.modified, p.modified); err != nil {
+	if err := setTempFileTimes(tmp, p.modified); err != nil {
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
@@ -173,17 +173,8 @@ func removeVerified(p transfer) error {
 	if !os.SameFile(opened, current) {
 		return fmt.Errorf("source replaced before removal; retained %s", p.source)
 	}
-	if err := os.Remove(p.source); err != nil {
+	if err := filelock.RemoveLocked(src); err != nil {
 		return err
 	}
 	return syncDir(filepath.Dir(p.source))
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }

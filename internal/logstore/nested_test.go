@@ -3,6 +3,7 @@ package logstore
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -22,9 +23,15 @@ func TestNestedEnumerationResolutionAndInfo(t *testing.T) {
 		}
 	}
 	if err := os.Symlink(cwd, filepath.Join(root, "outside")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("Windows symlink creation unavailable: %v", err)
+		}
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(root, "flat.log"), filepath.Join(root, "alias.log")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("Windows symlink creation unavailable: %v", err)
+		}
 		t.Fatal(err)
 	}
 	entries, err := ListLogFiles(root)
@@ -36,7 +43,7 @@ func TestNestedEnumerationResolutionAndInfo(t *testing.T) {
 		t.Fatalf("expected ambiguity: %v", err)
 	}
 	for _, arg := range []string{"ssh/a/same.log", "shell.log.gz"} {
-		got, err := ResolveLogFile(filepath.FromSlash(arg), resolve)
+		got, err := ResolveLogFile(arg, resolve)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,7 +66,7 @@ func TestNestedEnumerationResolutionAndInfo(t *testing.T) {
 	if err := WriteInfo(&output, root); err != nil {
 		t.Fatal(err)
 	}
-	for _, word := range []string{root, "Logs: 4", "ssh/a", "ssh/b", "bash", "unclassified"} {
+	for _, word := range []string{root, "Logs: 4", filepath.Join("ssh", "a"), filepath.Join("ssh", "b"), "bash", "unclassified"} {
 		if !strings.Contains(output.String(), word) {
 			t.Fatalf("info missing %q", word)
 		}

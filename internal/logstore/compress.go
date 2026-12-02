@@ -16,7 +16,7 @@ import (
 func CompressFile(srcPath string) (string, error) {
 	dstPath := srcPath + ".gz"
 
-	srcFile, err := os.Open(srcPath)
+	srcFile, err := openCompressionSource(srcPath)
 	if err != nil {
 		return "", err
 	}
@@ -26,8 +26,8 @@ func CompressFile(srcPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer dstFile.Close()
 	defer os.Remove(dstFile.Name())
+	defer dstFile.Close()
 
 	comment := summaryCommentFromFile(srcFile)
 	if _, err := srcFile.Seek(0, io.SeekStart); err != nil {
@@ -43,7 +43,7 @@ func CompressFile(srcPath string) (string, error) {
 	if err := dstFile.Close(); err != nil {
 		return "", err
 	}
-	if err := srcFile.Close(); err != nil {
+	if err := closeBeforeCompressionRemoval(srcFile); err != nil {
 		return "", err
 	}
 	// Linking within the same directory publishes the finished file in one
@@ -52,7 +52,7 @@ func CompressFile(srcPath string) (string, error) {
 		return "", err
 	}
 
-	if err := os.Remove(srcPath); err != nil {
+	if err := removeCompressionSource(srcFile); err != nil {
 		return "", err
 	}
 

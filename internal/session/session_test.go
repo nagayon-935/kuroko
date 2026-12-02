@@ -3,6 +3,7 @@ package session_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +19,15 @@ func minimalConfig(t *testing.T) *config.Config {
 	return &config.Config{LogDir: t.TempDir()}
 }
 
+func echoArgs(message string) []string {
+	if runtime.GOOS == "windows" {
+		return []string{"cmd", "/d", "/c", "echo " + message}
+	}
+	return []string{"echo", message}
+}
+
 func TestSessionNew(t *testing.T) {
-	s, err := session.New(minimalConfig(t), []string{"echo", "hello"})
+	s, err := session.New(minimalConfig(t), echoArgs("hello"))
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
@@ -46,7 +54,7 @@ func TestSessionNewBadLogDir(t *testing.T) {
 func TestSessionRunPlain(t *testing.T) {
 	// When running under `go test`, os.Stdin is a pipe (not a TTY), so
 	// runWithPTY() falls through to runPlain() immediately.
-	s, err := session.New(minimalConfig(t), []string{"echo", "hello"})
+	s, err := session.New(minimalConfig(t), echoArgs("hello"))
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
@@ -61,7 +69,11 @@ func TestSessionRunPlain(t *testing.T) {
 }
 
 func TestSessionRunNonZeroExit(t *testing.T) {
-	s, err := session.New(minimalConfig(t), []string{"false"})
+	args := []string{"false"}
+	if runtime.GOOS == "windows" {
+		args = []string{"cmd", "/d", "/c", "exit 1"}
+	}
+	s, err := session.New(minimalConfig(t), args)
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
@@ -76,7 +88,7 @@ func TestSessionRunCreatesLogFile(t *testing.T) {
 	tmp := t.TempDir()
 	cfg := &config.Config{LogDir: tmp}
 
-	s, err := session.New(cfg, []string{"echo", "hello"})
+	s, err := session.New(cfg, echoArgs("hello"))
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
@@ -102,7 +114,7 @@ func TestSessionRunWithCompression(t *testing.T) {
 			CompressThresholdMB: 0, // 0 = always compress
 		},
 	}
-	s, err := session.New(cfg, []string{"echo", "compress_test"})
+	s, err := session.New(cfg, echoArgs("compress_test"))
 	if err != nil {
 		t.Fatalf("New(): %v", err)
 	}
@@ -140,7 +152,7 @@ func TestSessionRunWithCompressionThreshold(t *testing.T) {
 			CompressThresholdMB: 100, // 100 MB — our echo output is far below this
 		},
 	}
-	s, err := session.New(cfg, []string{"echo", "small"})
+	s, err := session.New(cfg, echoArgs("small"))
 	if err != nil {
 		t.Fatalf("New(): %v", err)
 	}
@@ -161,7 +173,7 @@ func TestSessionRunWithCompressionThreshold(t *testing.T) {
 
 func TestSessionRunWithRotation(t *testing.T) {
 	tmp := t.TempDir()
-	old, err := logger.New(tmp, []string{"echo", "old"}, false)
+	old, err := logger.New(tmp, echoArgs("old"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +194,7 @@ func TestSessionRunWithRotation(t *testing.T) {
 			},
 		},
 	}
-	s, err := session.New(cfg, []string{"echo", "rotation_test"})
+	s, err := session.New(cfg, echoArgs("rotation_test"))
 	if err != nil {
 		t.Fatalf("New(): %v", err)
 	}

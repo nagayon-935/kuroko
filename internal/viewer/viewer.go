@@ -147,7 +147,7 @@ func readLog(r io.Reader, logPath string) ([]byte, error) {
 const maxDeflateRatio = 1032
 
 func gzipSizeHint(path string) int {
-	f, err := os.Open(path)
+	f, err := logstore.OpenPlain(path)
 	if err != nil {
 		return 0
 	}

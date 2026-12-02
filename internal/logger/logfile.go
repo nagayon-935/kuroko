@@ -6,7 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
+
+	"github.com/nagayon-935/kuroko/internal/filelock"
 )
 
 // createLogFile reserves a unique name atomically. A separate Stat followed
@@ -26,7 +27,7 @@ func createLogFile(dir, filename string) (*os.File, error) {
 		}
 		if err == nil {
 			// Held until Logger.Close; migration and rotation skip open sessions.
-			if lockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); lockErr != nil {
+			if lockErr := filelock.Try(f); lockErr != nil {
 				name := f.Name()
 				f.Close()
 				_ = os.Remove(name)

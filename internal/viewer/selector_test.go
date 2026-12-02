@@ -156,7 +156,7 @@ func TestSelectorDraw(t *testing.T) {
 }
 
 func TestSelectorDrawEmpty(t *testing.T) {
-	s := &LogSelector{logDir: "/dev/null"}
+	s := &LogSelector{logDir: os.DevNull}
 	s.draw()
 }
 
