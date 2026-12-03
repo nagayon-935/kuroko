@@ -13,6 +13,45 @@ import (
 	"github.com/nagayon-935/kuroko/internal/sshconfig"
 )
 
+// Target is a wrapped command's destination.
+type Target struct {
+	Typed    string // the target as typed, e.g. "admin@edgeSW04" or "ttyUSB0"
+	Alias    string // the host part of Typed, e.g. "edgeSW04"
+	User     string // ssh login user: typed "user@", -l, or ssh_config; "" when unknown
+	Hostname string // ssh_config HostName (e.g. "10.0.0.1"); Alias when not resolved; "" for non-SSH
+}
+
+// ResolveTarget extracts the target from args and, for ssh, resolves the
+// login user and HostName through "ssh -G" (one lookup, bounded by
+// sshResolveTimeout). Lookup failures leave the typed values in place.
+func ResolveTarget(args []string) Target {
+	if len(args) == 0 {
+		return Target{}
+	}
+	raw := TargetAddress(args)
+	user, host := splitUserHost(raw)
+	t := Target{Typed: raw, Alias: host, User: strings.TrimSuffix(user, "@")}
+	if filepath.Base(args[0]) != "ssh" {
+		return t
+	}
+	t.Hostname = host
+	opts, ok := extractSSHResolveOptions(args[1:])
+	if !ok {
+		return t
+	}
+	cfgUser, cfgHost, found := lookupSSHConfig(host, opts)
+	if !found {
+		return t
+	}
+	if cfgHost != "" {
+		t.Hostname = cfgHost
+	}
+	if t.User == "" {
+		t.User = cfgUser
+	}
+	return t
+}
+
 // TargetDetails returns two values:
 //   - address: full connection target as typed (e.g. "admin@router-a")
 //   - hostname: resolved canonical hostname (e.g. "router-a.dc1.example.jp")
@@ -20,22 +59,15 @@ import (
 // For non-SSH commands both values are identical.
 // The banner uses both values so operators see what they typed AND the resolved host.
 func TargetDetails(args []string) (address, hostname string) {
-	if len(args) == 0 {
-		return "", ""
+	return ResolveTarget(args).Details()
+}
+
+// Details returns the banner's (address, hostname) pair for t.
+func (t Target) Details() (address, hostname string) {
+	if t.Hostname == "" {
+		return t.Typed, t.Typed
 	}
-	raw := TargetAddress(args)
-	switch filepath.Base(args[0]) {
-	case "ssh":
-		resolved := raw
-		if opts, ok := extractSSHResolveOptions(args[1:]); ok {
-			resolved = resolveSSHHostname(raw, opts)
-		}
-		// hostname is the bare host part of the resolved target
-		_, h := splitUserHost(resolved)
-		return raw, h
-	default:
-		return raw, raw
-	}
+	return t.Typed, t.Hostname
 }
 
 // TargetAddress extracts the typed target without starting another process.
@@ -88,13 +120,20 @@ const sshResolveTimeout = 2 * time.Second
 // using the supplied connection options. Returns the original target if
 // resolution fails or if the hostname is already the canonical name.
 func resolveSSHHostname(target string, opts []string) string {
-	if target == "" || !sshconfig.ValidHost(target) {
-		return target
-	}
-
 	user, host := splitUserHost(target)
-	if !sshconfig.ValidHost(host) {
-		return target
+	if _, resolved, ok := lookupSSHConfig(host, opts); ok && resolved != host {
+		return user + resolved
+	}
+	return target
+}
+
+// lookupSSHConfig runs "ssh -G <opts> -- <host>" and returns the effective
+// login user and HostName. ok is false when host is not a valid host name or
+// the lookup fails; a value ssh_config reports in an unexpected form is
+// returned as "".
+func lookupSSHConfig(host string, opts []string) (user, hostname string, ok bool) {
+	if host == "" || !sshconfig.ValidHost(host) {
+		return "", "", false
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), sshResolveTimeout)
@@ -103,19 +142,42 @@ func resolveSSHHostname(target string, opts []string) string {
 	args = append(args, "--", host)
 	out, err := exec.CommandContext(ctx, "ssh", args...).Output()
 	if err != nil {
-		return target
+		return "", "", false
 	}
 
 	for _, line := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(strings.ToLower(line), "hostname ") {
-			resolved := strings.TrimSpace(line[len("hostname "):])
-			if resolved != "" && resolved != host && sshconfig.ValidHost(resolved) {
-				return user + resolved
+		key, value, found := strings.Cut(strings.TrimSpace(line), " ")
+		if !found {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		switch strings.ToLower(key) {
+		case "hostname":
+			if hostname == "" && sshconfig.ValidHost(value) {
+				hostname = value
 			}
-			break
+		case "user":
+			if user == "" && validLoginUser(value) {
+				user = value
+			}
 		}
 	}
-	return target
+	return user, hostname, true
+}
+
+// validLoginUser accepts the characters a login name realistically uses, so
+// ssh_config output never carries markup or control bytes into a banner or
+// notification.
+func validLoginUser(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._-$", r)) {
+			return false
+		}
+	}
+	return true
 }
 
 // extractSSHResolveOptions collects connection options before the destination.

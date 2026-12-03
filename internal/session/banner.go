@@ -21,8 +21,17 @@ func writeBanner(w io.Writer, args []string, cfg *config.Config) {
 	if !cfg.Banner.Enabled {
 		return
 	}
+	writeBannerFor(w, args, logger.ResolveTarget(args), cfg)
+}
 
-	address, hostname := logger.TargetDetails(args)
+// writeBannerFor renders the banner for an already resolved target, so the
+// session resolves it once for the banner and the notifications.
+func writeBannerFor(w io.Writer, args []string, target logger.Target, cfg *config.Config) {
+	if !cfg.Banner.Enabled {
+		return
+	}
+
+	address, hostname := target.Details()
 	if address == "" && len(args) > 0 {
 		address = args[0]
 		hostname = args[0]

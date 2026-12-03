@@ -27,9 +27,10 @@ type Session struct {
 	args       []string
 	log        *logger.Logger
 	notifier   notifier.Notifier
-	cmd        *exec.Cmd // set once the child process starts; read by terminateForSignal to propagate termination signals
-	start      time.Time // set at the beginning of Run(); read by terminateForSignal to compute NotifyEnd's duration
-	finishOnce sync.Once // normal exit and signal cleanup share one finalization
+	info       notifier.SessionInfo // what notifications say about this session; set in Run
+	cmd        *exec.Cmd            // set once the child process starts; read by terminateForSignal to propagate termination signals
+	start      time.Time            // set at the beginning of Run(); read by terminateForSignal to compute NotifyEnd's duration
+	finishOnce sync.Once            // normal exit and signal cleanup share one finalization
 	logFailed  atomic.Bool
 	// startNotified receives the result of the session-start notification,
 	// which is sent in the background; nil when none was started.
@@ -66,7 +67,15 @@ func New(cfg *config.Config, args []string) (*Session, error) {
 }
 
 func (s *Session) Run() (int, error) {
-	writeBanner(os.Stderr, s.args, s.cfg)
+	target := s.resolveTarget()
+	writeBannerFor(os.Stderr, s.args, target, s.cfg)
+	s.info = notifier.SessionInfo{
+		Args:     s.args,
+		Target:   target.Alias,
+		Address:  target.Hostname,
+		User:     target.User,
+		Operator: operatorName(),
+	}
 
 	console.Infof("logging → %s", s.log.Path)
 
@@ -76,7 +85,7 @@ func (s *Session) Run() (int, error) {
 	// process exiting and its warning never lands in the middle of the
 	// session's output.
 	s.startNotified = make(chan error, 1)
-	go func(done chan<- error) { done <- s.notifier.NotifyStart(s.args) }(s.startNotified)
+	go func(done chan<- error) { done <- s.notifier.NotifyStart(s.info) }(s.startNotified)
 
 	s.start = time.Now()
 	exitCode, err := s.runWithPTY()
@@ -125,7 +134,7 @@ func (s *Session) finishLog(exitCode int) {
 		}
 	}
 
-	if nerr := s.notifier.NotifyEnd(logPath, s.args, exitCode, duration); nerr != nil {
+	if nerr := s.notifier.NotifyEnd(s.notifyInfo(), logPath, exitCode, duration); nerr != nil {
 		console.Warnf("notify error: %v", nerr)
 	}
 
