@@ -2,12 +2,8 @@ package viewer
 
 import (
 	"bytes"
-	"encoding/binary"
 	"fmt"
-	"io"
-	"os"
 	"strings"
-	"unicode"
 
 	"github.com/nagayon-935/kuroko/internal/logger"
 	"github.com/nagayon-935/kuroko/internal/logstore"
@@ -85,14 +81,9 @@ func newViewer(logPath string) (*Viewer, error) {
 }
 
 func loadSession(logPath string) (*Viewer, error) {
-	r, err := logstore.Open(logPath)
+	logData, err := logstore.ReadAll(logPath)
 	if err != nil {
-		return nil, fmt.Errorf("opening log file: %w", err)
-	}
-	defer r.Close()
-	logData, err := readLog(r, logPath)
-	if err != nil {
-		return nil, fmt.Errorf("reading log data: %w", err)
+		return nil, fmt.Errorf("reading log file: %w", err)
 	}
 
 	v := &Viewer{
@@ -101,68 +92,8 @@ func loadSession(logPath string) (*Viewer, error) {
 		activePane:  PaneTimeline,
 		activeMatch: -1,
 	}
-
-	v.parseMetadata()
-	v.allCmds = append([]CommandMetadata{{Command: "Entire session", WholeSession: true}}, v.allCmds...)
+	v.allCmds = append([]CommandMetadata{{Command: "Entire session", WholeSession: true}}, parseCommands(logData)...)
 	return v, nil
-}
-
-// readLog reads the whole log. Uncompressed logs are read into a buffer
-// preallocated from the file size, avoiding the doubling growth (and the
-// transient ~2x memory) of io.ReadAll. If the file grows while reading,
-// bytes.Buffer simply grows; if it shrinks, the shorter data is returned.
-// Compressed logs (decided the same way as logstore.Open) are sized from the
-// gzip trailer when it looks plausible (see gzipSizeHint), else just grow.
-func readLog(r io.Reader, logPath string) ([]byte, error) {
-	var buf bytes.Buffer
-	if n := logSizeHint(logPath); n > 0 {
-		buf.Grow(n + bytes.MinRead)
-	}
-	if _, err := buf.ReadFrom(r); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-func logSizeHint(logPath string) int {
-	if strings.HasSuffix(logPath, ".gz") {
-		return gzipSizeHint(logPath)
-	}
-	if info, err := os.Stat(logPath); err == nil && info.Size() > 0 {
-		return int(info.Size())
-	}
-	return 0
-}
-
-// gzipSizeHint returns the decompressed size recorded in the trailing ISIZE
-// field of the gzip file at path, or 0 when it is unavailable or implausible.
-// ISIZE is the size mod 2^32 of the last member only, so it is just a hint:
-// it must be positive, at most maxDeflateRatio times the compressed size
-// (deflate cannot expand data more than that) and at most 1 GiB.
-// Any error means "no hint".
-// maxDeflateRatio is deflate's theoretical maximum compression ratio
-// (about 1032:1), so a larger ISIZE cannot belong to this file.
-const maxDeflateRatio = 1032
-
-func gzipSizeHint(path string) int {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.Size() < 4 {
-		return 0
-	}
-	var tail [4]byte
-	if _, err := f.ReadAt(tail[:], info.Size()-4); err != nil {
-		return 0
-	}
-	n := int64(binary.LittleEndian.Uint32(tail[:]))
-	if n <= 0 || n > maxDeflateRatio*info.Size() || n > 1<<30 {
-		return 0
-	}
-	return int(n)
 }
 
 // splitOutputLines splits data on LF and drops lines starting with the
@@ -229,60 +160,6 @@ func (v *Viewer) updateMatches() {
 	}
 }
 
-func isASCII[T string | []byte](s T) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
-}
-
-// lineMatches reports strings.Contains(strings.ToLower(line), lowerQuery)
-// without allocating when both line and the original query are pure ASCII
-// (ASCII case folding then equals ToLower). Otherwise it falls back to the
-// exact ToLower comparison, since ToLower can map non-ASCII runes (e.g. U+212A,
-// U+0130) to ASCII ones.
-func lineMatches(line []byte, lowerQuery string, asciiQuery bool) bool {
-	if asciiQuery && isASCII(line) {
-		return containsFoldASCII(line, lowerQuery)
-	}
-	return strings.Contains(strings.ToLower(string(line)), lowerQuery)
-}
-
-// containsFoldASCII reports whether ASCII-lowercased line contains lowerQuery,
-// which must already be ASCII-lowercase.
-func containsFoldASCII(line []byte, lowerQuery string) bool {
-	n := len(lowerQuery)
-	if n == 0 {
-		return true
-	}
-	first := lowerQuery[0]
-	for i := 0; i+n <= len(line); i++ {
-		c := line[i]
-		if 'A' <= c && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != first {
-			continue
-		}
-		j := 1
-		for ; j < n; j++ {
-			d := line[i+j]
-			if 'A' <= d && d <= 'Z' {
-				d += 'a' - 'A'
-			}
-			if d != lowerQuery[j] {
-				break
-			}
-		}
-		if j == n {
-			return true
-		}
-	}
-	return false
-}
-
 // bodyHeight returns the number of rows available for the timeline/output
 // body, reserving tui.ChromeHeight rows for the header, spacer, and footer.
 func (v *Viewer) bodyHeight() int {
@@ -301,116 +178,50 @@ func (v *Viewer) scrollToLine(targetLine int, bodyHeight int) {
 	}
 }
 
-// highlightQuery wraps case-insensitive matches of query in line with ANSI
-// highlight codes. Matching is done rune-by-rune with unicode.ToLower rather
-// than via strings.ToLower(line) + strings.Index: ToLower can change a
-// string's byte length (e.g. U+212A KELVIN SIGN → "k"), which would make an
-// index found in the lowercased copy invalid to slice directly out of the
-// original (differently-sized) string — a byte-offset table keyed by rune
-// position keeps every slice bound valid by construction.
-func highlightQuery(line string, query string, isActive bool) string {
-	if query == "" {
-		return line
-	}
-	queryRunes := []rune(query)
-	lineRunes := []rune(line)
-
-	byteOffsets := make([]int, len(lineRunes)+1)
-	runeIndex := 0
-	// Use offsets into the original bytes: invalid UTF-8 consumes one byte
-	// even though its decoded replacement rune would encode as three.
-	for byteIndex := range line {
-		byteOffsets[runeIndex] = byteIndex
-		runeIndex++
-	}
-	byteOffsets[len(lineRunes)] = len(line)
-
-	var result strings.Builder
-	lastByte := 0
-	for i := 0; i <= len(lineRunes)-len(queryRunes); i++ {
-		if !runesEqualFold(lineRunes[i:i+len(queryRunes)], queryRunes) {
-			continue
-		}
-		startByte, endByte := byteOffsets[i], byteOffsets[i+len(queryRunes)]
-		result.WriteString(line[lastByte:startByte])
-		matchText := line[startByte:endByte]
-		if isActive {
-			fmt.Fprintf(&result, "\x1b[30;42m%s\x1b[0m", matchText)
-		} else {
-			fmt.Fprintf(&result, "\x1b[30;43m%s\x1b[0m", matchText)
-		}
-		lastByte = endByte
-		i += len(queryRunes) - 1
-	}
-	result.WriteString(line[lastByte:])
-	return result.String()
-}
-
-func runesEqualFold(a, b []rune) bool {
-	for i := range a {
-		if unicode.ToLower(a[i]) != unicode.ToLower(b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func (v *Viewer) parseMetadata() {
+// parseCommands returns the commands recorded by "# kuroko:cmd:" metadata
+// lines in data, each with the byte offset of its metadata line. Lines are
+// scanned in place (LF-separated, including a final line without LF); only
+// metadata lines are converted.
+func parseCommands(data []byte) []CommandMetadata {
 	var cmds []CommandMetadata
-	data := v.logData
-
-	// Scan line by line (LF-separated, including a final line without LF)
-	// without materializing the lines; only metadata lines are converted.
-	for pos := 0; ; {
-		rest := data[pos:]
-		nl := bytes.IndexByte(rest, '\n')
-		line := rest
-		if nl >= 0 {
-			line = rest[:nl]
-		}
-
+	for pos := 0; pos <= len(data); {
+		line, rest, found := bytes.Cut(data[pos:], []byte{'\n'})
 		if logstore.IsCommandMeta(line) {
-			payload := string(bytes.TrimSuffix(line, []byte{'\r'})[len(logstore.CommandMetaPrefix):])
-
-			var timestamp string
-			var command string
-
-			// For backwards compatibility, handle old format "timestamp|command"
-			if ts, cmd, ok := strings.Cut(payload, "|"); ok {
-				timestamp = ts
-				command = cmd
-			} else {
-				timestamp = payload
-				// Extract command from the next line (prompt + command). The
-				// next line is intentionally not CR-trimmed here.
-				if nl >= 0 {
-					next := data[pos+nl+1:]
-					if e := bytes.IndexByte(next, '\n'); e >= 0 {
-						next = next[:e]
-					}
-					_, cmdBytes, _ := logger.SplitAnyPrompt(next)
-					if len(cmdBytes) > 0 {
-						command = string(cmdBytes)
-					} else {
-						command = string(next)
-					}
-				}
+			var next []byte
+			if found {
+				next, _, _ = bytes.Cut(rest, []byte{'\n'})
 			}
-
-			command = strings.TrimSpace(strings.ReplaceAll(command, "\r", ""))
-
-			cmds = append(cmds, CommandMetadata{
-				Timestamp: timestamp,
-				Command:   command,
-				Offset:    int64(pos),
-			})
+			timestamp, command := parseCommandMeta(line, next, found)
+			cmds = append(cmds, CommandMetadata{Timestamp: timestamp, Command: command, Offset: int64(pos)})
 		}
-		if nl < 0 {
+		if !found {
 			break
 		}
-		pos += nl + 1
+		pos += len(line) + 1
 	}
-	v.allCmds = cmds
+	return cmds
+}
+
+// parseCommandMeta extracts the timestamp and command from metadata line
+// meta. The current format stores only the timestamp and takes the command
+// from the following line (prompt + command; it is intentionally not
+// CR-trimmed before prompt splitting), present only when hasNext; the older
+// "timestamp|command" format stores both.
+func parseCommandMeta(meta, next []byte, hasNext bool) (timestamp, command string) {
+	payload := string(bytes.TrimSuffix(meta, []byte{'\r'})[len(logstore.CommandMetaPrefix):])
+	if ts, cmd, ok := strings.Cut(payload, "|"); ok {
+		timestamp, command = ts, cmd
+	} else {
+		timestamp = payload
+		if hasNext {
+			if _, cmdBytes, _ := logger.SplitAnyPrompt(next); len(cmdBytes) > 0 {
+				command = string(cmdBytes)
+			} else {
+				command = string(next)
+			}
+		}
+	}
+	return timestamp, strings.TrimSpace(strings.ReplaceAll(command, "\r", ""))
 }
 
 func (v *Viewer) updateFilter() {

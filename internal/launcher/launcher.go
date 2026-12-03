@@ -188,44 +188,58 @@ func (p *prompt) clear() {
 	fmt.Fprint(p.out, "\x1b[2J\x1b[H")
 }
 
+// escState is the progress of escapeParser through a CSI/SS3 sequence.
+type escState int
+
+const (
+	escIdle     escState = iota // not inside an escape sequence
+	escAfterESC                 // ESC read; expecting '[' or 'O'
+	escInSeq                    // collecting parameter bytes up to the final byte
+)
+
+// maxEscapeSeq bounds an unterminated sequence; longer input is dropped.
+const maxEscapeSeq = 16
+
 type escapeParser struct {
-	state    int
-	sequence string
+	state    escState
+	sequence []byte
 }
 
 func (e *escapeParser) active() bool {
-	return e.state != 0
+	return e.state != escIdle
 }
 
 func (e *escapeParser) start() {
-	e.state = 1
-	e.sequence = ""
+	e.state = escAfterESC
+	e.sequence = e.sequence[:0]
+}
+
+func (e *escapeParser) reset() {
+	e.state = escIdle
+	e.sequence = e.sequence[:0]
 }
 
 // step advances the CSI/SS3 escape state machine by one byte.
 // When consumed is false, the byte after a bare ESC was not '[' or 'O' and
 // should be handled as a normal key press.
 func (e *escapeParser) step(key byte) (doneSeq string, consumed bool) {
-	if e.state == 1 {
+	if e.state == escAfterESC {
 		if key == '[' || key == 'O' {
-			e.state = 2
+			e.state = escInSeq
 			return "", true
 		}
-		e.state = 0
+		e.reset()
 		return "", false
 	}
-	e.sequence += string(key)
+	e.sequence = append(e.sequence, key)
 	if key < '@' || key > '~' {
-		if len(e.sequence) > 16 {
-			e.state = 0
-			e.sequence = ""
-			return "", true
+		if len(e.sequence) > maxEscapeSeq {
+			e.reset()
 		}
 		return "", true
 	}
-	done := e.sequence
-	e.state = 0
-	e.sequence = ""
+	done := string(e.sequence)
+	e.reset()
 	return done, true
 }
 
