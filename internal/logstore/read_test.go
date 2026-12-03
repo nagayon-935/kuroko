@@ -218,9 +218,9 @@ func TestTailWindowKeepsOnlyLastMetadataWindowBytes(t *testing.T) {
 		want   string
 	}{
 		{"small write is appended", []string{"abc", "def"}, "abcdef"},
-		{"single oversized write keeps tail", []string{strings.Repeat("x", metadataWindow) + "TAIL"}, strings.Repeat("x", metadataWindow-4) + "TAIL"},
-		{"exact window write replaces content", []string{"old", strings.Repeat("y", metadataWindow)}, strings.Repeat("y", metadataWindow)},
-		{"overflowing append drops oldest bytes", []string{strings.Repeat("a", metadataWindow-2), "bcde"}, strings.Repeat("a", metadataWindow-4) + "bcde"},
+		{"single oversized write keeps tail", []string{strings.Repeat("x", MetadataWindow) + "TAIL"}, strings.Repeat("x", MetadataWindow-4) + "TAIL"},
+		{"exact window write replaces content", []string{"old", strings.Repeat("y", MetadataWindow)}, strings.Repeat("y", MetadataWindow)},
+		{"overflowing append drops oldest bytes", []string{strings.Repeat("a", MetadataWindow-2), "bcde"}, strings.Repeat("a", MetadataWindow-4) + "bcde"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -234,8 +234,8 @@ func TestTailWindowKeepsOnlyLastMetadataWindowBytes(t *testing.T) {
 			if string(w.data) != tt.want {
 				t.Errorf("window = %d bytes %q..., want %d bytes", len(w.data), truncForLog(w.data), len(tt.want))
 			}
-			if len(w.data) > metadataWindow {
-				t.Errorf("window exceeds metadataWindow: %d", len(w.data))
+			if len(w.data) > MetadataWindow {
+				t.Errorf("window exceeds MetadataWindow: %d", len(w.data))
 			}
 		})
 	}

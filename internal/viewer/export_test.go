@@ -59,7 +59,7 @@ func TestWholeSessionIncludesPreambleAndCommandSearch(t *testing.T) {
 	if !strings.Contains(outputText(v), "connected to router") {
 		t.Fatal("connection preamble hidden")
 	}
-	v.searchQuery = "cat"
+	v.cmdFilter = "cat"
 	v.updateFilter()
 	v.updateOutput()
 	if len(v.filteredIdx) != 1 || v.allCmds[v.filteredIdx[0]].Command != "cat file.txt" {
@@ -68,7 +68,7 @@ func TestWholeSessionIncludesPreambleAndCommandSearch(t *testing.T) {
 	if strings.Contains(outputText(v), "file.txt\n\nuser@") {
 		t.Fatal("previous command leaked into output")
 	}
-	v.searchQuery = ""
+	v.cmdFilter = ""
 	v.updateFilter()
 	if len(v.filteredIdx) != 3 || !v.allCmds[v.filteredIdx[0]].WholeSession {
 		t.Fatal("whole session not restored")
@@ -257,7 +257,7 @@ func TestViewerExportKeepsFullFilteredSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.searchQuery = "cat"
+	v.cmdFilter = "cat"
 	v.updateFilter()
 	v.updateOutput()
 	v.outputScroll = 100

@@ -106,8 +106,8 @@ func (w *failAfterHeaderWriter) Write(p []byte) (int, error) {
 
 func TestCompressStreamReportsFinalFlushError(t *testing.T) {
 	w := &failAfterHeaderWriter{}
-	if err := compressStream(w, strings.NewReader("small log")); !errors.Is(err, io.ErrClosedPipe) {
-		t.Fatalf("compressStream = %v; want final flush error", err)
+	if err := compressStreamWithComment(w, strings.NewReader("small log"), ""); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("compressStreamWithComment = %v; want final flush error", err)
 	}
 }
 

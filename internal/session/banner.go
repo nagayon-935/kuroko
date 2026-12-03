@@ -43,6 +43,9 @@ func writeBannerFor(w io.Writer, args []string, target logger.Target, cfg *confi
 	lowerHost := strings.ToLower(hostname)
 	for i := range cfg.Banner.Rules {
 		pat := strings.ToLower(cfg.Banner.Rules[i].Match)
+		if pat == "" {
+			continue
+		}
 		if strings.Contains(lowerAddr, pat) || strings.Contains(lowerHost, pat) {
 			matchedRule = &cfg.Banner.Rules[i]
 			break
@@ -54,9 +57,10 @@ func writeBannerFor(w io.Writer, args []string, target logger.Target, cfg *confi
 		if color == "" {
 			color = config.BannerColor("yellow")
 		}
-		renderColoredBanner(w, address, hostname, matchedRule.Label, color)
+		lines := append(buildLines(address, hostname), fmt.Sprintf("  [%s]", tui.Plain(matchedRule.Label)))
+		renderBox(w, doubleBox, lines, color+ansiBold, ansiReset)
 	} else {
-		renderPlainBanner(w, address, hostname)
+		renderBox(w, singleBox, buildLines(address, hostname), "", "")
 	}
 }
 
@@ -74,10 +78,7 @@ func formatHostLine(host string) string {
 // Line 2: IPアドレス or ホスト when ssh -G resolved the alias to something different.
 func buildLines(address, hostname string) []string {
 	// Strip user@ from address for display — username is not shown in the banner.
-	hostInAddr := address
-	if idx := strings.LastIndex(address, "@"); idx >= 0 {
-		hostInAddr = address[idx+1:]
-	}
+	hostInAddr := logger.StripUser(address)
 
 	lines := []string{formatHostLine(hostInAddr)}
 
@@ -103,26 +104,22 @@ func maxDisplayWidth(lines []string) int {
 	return w
 }
 
-func renderPlainBanner(w io.Writer, address, hostname string) {
-	lines := buildLines(address, hostname)
-	innerWidth := maxDisplayWidth(lines) + 2 // one space padding on each side
-	border := strings.Repeat("─", innerWidth)
-
-	fmt.Fprintf(w, "┌%s┐\n", border)
-	for _, l := range lines {
-		fmt.Fprintf(w, "│ %s │\n", textwidth.Fit(l, innerWidth-2))
-	}
-	fmt.Fprintf(w, "└%s┘\n", border)
+type boxChars struct {
+	tl, tr, bl, br, h, v string
 }
 
-func renderColoredBanner(w io.Writer, address, hostname, label, color string) {
-	lines := append(buildLines(address, hostname), fmt.Sprintf("  [%s]", tui.Plain(label)))
-	innerWidth := maxDisplayWidth(lines) + 2
-	border := strings.Repeat("═", innerWidth)
+var (
+	singleBox = boxChars{tl: "┌", tr: "┐", bl: "└", br: "┘", h: "─", v: "│"}
+	doubleBox = boxChars{tl: "╔", tr: "╗", bl: "╚", br: "╝", h: "═", v: "║"}
+)
 
-	fmt.Fprintf(w, "%s%s╔%s╗%s\n", color, ansiBold, border, ansiReset)
+func renderBox(w io.Writer, box boxChars, lines []string, prefix, suffix string) {
+	innerWidth := maxDisplayWidth(lines) + 2 // one space padding on each side
+	border := strings.Repeat(box.h, innerWidth)
+
+	fmt.Fprintf(w, "%s%s%s%s%s\n", prefix, box.tl, border, box.tr, suffix)
 	for _, l := range lines {
-		fmt.Fprintf(w, "%s%s║ %s ║%s\n", color, ansiBold, textwidth.Fit(l, innerWidth-2), ansiReset)
+		fmt.Fprintf(w, "%s%s %s %s%s\n", prefix, box.v, textwidth.Fit(l, innerWidth-2), box.v, suffix)
 	}
-	fmt.Fprintf(w, "%s%s╚%s╝%s\n", color, ansiBold, border, ansiReset)
+	fmt.Fprintf(w, "%s%s%s%s%s\n", prefix, box.bl, border, box.br, suffix)
 }

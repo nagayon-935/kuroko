@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nagayon-935/kuroko/internal/config"
+	"github.com/nagayon-935/kuroko/internal/console"
 	"github.com/nagayon-935/kuroko/internal/logstore"
 	"github.com/nagayon-935/kuroko/internal/viewer"
 )
@@ -41,28 +42,9 @@ func runExport(args []string, logDir string, stdout, stderr io.Writer) error {
 	fs.StringVar(&output, "output", "", "")
 	fs.StringVar(&output, "o", "", "")
 
-	// Accept options both before and after the file, as users naturally type
-	// `export session.log --command 2`. A -- delimiter protects filenames.
-	var flags, files []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			files = append(files, args[i+1:]...)
-			break
-		}
-		if strings.HasPrefix(arg, "-") && arg != "-" {
-			flags = append(flags, arg)
-			name, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-			if !hasValue && (name == "command" || name == "output" || name == "o") {
-				if i+1 >= len(args) {
-					return fmt.Errorf("%s requires a value", arg)
-				}
-				i++
-				flags = append(flags, args[i])
-			}
-		} else {
-			files = append(files, arg)
-		}
+	flags, files, err := splitFlags(fs, args)
+	if err != nil {
+		return err
 	}
 	if err := fs.Parse(flags); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -86,7 +68,7 @@ func runExport(args []string, logDir string, stdout, stderr io.Writer) error {
 		files = []string{"--last"}
 	}
 	if len(files) != 1 {
-		return fmt.Errorf("%s", strings.TrimSpace(exportUsage))
+		return fmt.Errorf("%s", synopsis(exportUsage))
 	}
 	// ResolveViewFile treats a leading dash as an option; an explicit path
 	// after export's -- delimiter is still a legitimate file.
@@ -107,6 +89,6 @@ func runExport(args []string, logDir string, stdout, stderr io.Writer) error {
 	if err != nil {
 		abs = output
 	}
-	fmt.Fprintf(stderr, "[kuroko] exported → %s\n", abs)
+	console.Finfof(stderr, "exported → %s", abs)
 	return nil
 }

@@ -1,8 +1,10 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +24,7 @@ func writeCompletion(w io.Writer, path string, code int, duration time.Duration,
 		return
 	}
 	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			fmt.Fprintf(w, "[kuroko] session ended (exit %d); log no longer retained after cleanup\n", code)
 		} else {
 			fmt.Fprintf(w, "[kuroko] cannot confirm saved log → %s: %v\n", path, err)

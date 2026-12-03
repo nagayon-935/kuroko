@@ -5,11 +5,14 @@ package sshconfig
 
 import (
 	"bufio"
+	"cmp"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -42,8 +45,8 @@ func Entries(home string) ([]string, map[string]string, error) {
 		seenHosts: map[string]bool{},
 	}
 	err := r.readFile(filepath.Join(home, ".ssh", "config"))
-	sort.SliceStable(r.hosts, func(i, j int) bool {
-		return strings.ToLower(r.hosts[i]) < strings.ToLower(r.hosts[j])
+	slices.SortStableFunc(r.hosts, func(a, b string) int {
+		return cmp.Compare(strings.ToLower(a), strings.ToLower(b))
 	})
 	return r.hosts, r.previews, err
 }
@@ -77,7 +80,7 @@ func (r *sshConfigReader) readFile(path string) error {
 		return nil
 	}
 	info, err := os.Stat(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -88,7 +91,7 @@ func (r *sshConfigReader) readFile(path string) error {
 		return nil
 	}
 	f, err := os.Open(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {

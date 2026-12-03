@@ -1,7 +1,6 @@
 package viewer
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"strings"
@@ -13,25 +12,9 @@ import (
 
 func (s *LogSelector) draw() {
 	s.width, s.height = tui.Size()
-
-	var out bytes.Buffer
-	out.WriteString(tui.Home)
-
-	bodyHeight := s.bodyHeight()
-	s.listScroll = tui.FollowSelection(s.selected, s.listScroll, bodyHeight)
-
+	s.listScroll = tui.FollowSelection(s.selected, s.listScroll, s.bodyHeight())
 	header := fmt.Sprintf(" kuroko logs selector  [ Dir: %s ]", tui.Plain(s.logDir))
-	out.WriteString(tui.Inverse(textwidth.Fit(header, s.width)) + tui.ClearEOL + "\r\n")
-	out.WriteString(tui.ClearEOL + "\r\n")
-
-	for r := 0; r < bodyHeight; r++ {
-		out.WriteString(s.rowText(r) + tui.ClearEOL + "\r\n")
-	}
-
-	out.WriteString(tui.MoveToRow(s.height))
-	out.WriteString(tui.Inverse(textwidth.Fit(s.footerText(), s.width)) + tui.ClearEOL)
-
-	os.Stdout.Write(out.Bytes())
+	tui.WriteFrame(os.Stdout, s.width, s.height, header, s.footerText(), s.rowText)
 }
 
 // rowText renders body row r of the log list, exactly s.width columns wide.
@@ -50,33 +33,24 @@ func (s *LogSelector) rowText(r int) string {
 	}
 
 	item := s.filtered[listRow]
-	indicator := "  "
-	if listRow == s.selected {
-		indicator = "> "
-	}
 	ts := item.started().Format("2006-01-02 15:04:05")
 	sizeStr := formatSize(item.size)
 	name := tui.Plain(item.name)
 
-	var line string
+	var text string
 	switch {
 	case item.summary.Command != "":
 		duration := "--"
 		if !item.summary.Started.IsZero() && !item.summary.Ended.IsZero() {
 			duration = item.summary.Duration().Round(time.Second).String()
 		}
-		line = fmt.Sprintf("%s[%s] %-8s %-7s %s  (%s) %s", indicator, ts, item.status(), duration, tui.Plain(item.summary.Target), sizeStr, name)
+		text = fmt.Sprintf("[%s] %-8s %-7s %s  (%s) %s", ts, item.status(), duration, tui.Plain(item.summary.Target), sizeStr, name)
 	case item.readError:
-		line = fmt.Sprintf("%s[%s] unreadable (%s) %s", indicator, ts, sizeStr, name)
+		text = fmt.Sprintf("[%s] unreadable (%s) %s", ts, sizeStr, name)
 	default:
-		line = fmt.Sprintf("%s[%s] (%-8s) %s", indicator, ts, sizeStr, name)
+		text = fmt.Sprintf("[%s] (%-8s) %s", ts, sizeStr, name)
 	}
-	line = textwidth.Fit(line, s.width)
-
-	if listRow == s.selected {
-		line = tui.Inverse(line)
-	}
-	return line
+	return tui.FormatListRow(text, s.width, listRow == s.selected)
 }
 
 // footerText shows key hints, the filter prompt while typing, or a

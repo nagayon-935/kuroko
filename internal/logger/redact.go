@@ -88,8 +88,8 @@ func looksLikePEMBody(line []byte) bool {
 	if bytes.ContainsAny(trimmed, " \t") {
 		return false
 	}
-	_, _, info := SplitPromptInfo(trimmed)
-	return info.Kind == KindNone
+	_, _, ok := SplitAnyPrompt(trimmed)
+	return !ok
 }
 
 // redact returns line with any credentials it contains replaced by
@@ -169,9 +169,8 @@ var redactRules = []redactRule{
 // that leaves the machine, such as webhook notifications.
 func RedactText(text []byte) []byte {
 	var r redactor
-	lines := bytes.SplitAfter(text, []byte("\n"))
 	out := make([]byte, 0, len(text))
-	for _, line := range lines {
+	for line := range bytes.Lines(text) {
 		body, hasNewline := bytes.CutSuffix(line, []byte("\n"))
 		out = append(out, r.redact(body)...)
 		if hasNewline {

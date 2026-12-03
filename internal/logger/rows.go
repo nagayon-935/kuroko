@@ -86,41 +86,30 @@ func (w *rowWindow) trim() error {
 	return nil
 }
 
-// commit places row at the current cursor position within the window: if
-// the cursor was moved up via CSI A (cursor points at an already-buffered
-// row), it overwrites that row in place — the redraw simply replaces the
-// stale frame instead of duplicating it — otherwise it appends a new row.
-// Rows that scroll off the top of the window (beyond its capacity) are
-// written out in order, since a redraw can no longer reach them.
-func (w *rowWindow) commit(row pendingRow) error {
-	return w.commitBytes(row.meta, row.text)
-}
-
-// commitBytes copies meta and text into a pooled pendingRow at the cursor.
+// commitBytes places meta and text at the current cursor position within the
+// window: if the cursor was moved up via CSI A (cursor points at an
+// already-buffered row), it overwrites that row in place — the redraw simply
+// replaces the stale frame instead of duplicating it — otherwise it appends a
+// new row (reusing a pooled pendingRow when available). Rows that scroll off
+// the top of the window (beyond its capacity) are written out in order, since
+// a redraw can no longer reach them.
 func (w *rowWindow) commitBytes(meta, text []byte) error {
-	if w.cursor < len(w.rows) {
-		dst := &w.rows[w.cursor]
-		if len(meta) > 0 {
-			dst.meta = append(dst.meta[:0], meta...)
-		} else {
-			dst.meta = dst.meta[:0]
-		}
-		dst.text = append(dst.text[:0], text...)
-	} else {
+	if w.cursor == len(w.rows) {
 		var row pendingRow
 		if n := len(w.free); n > 0 {
 			row = w.free[n-1]
 			w.free[n-1] = pendingRow{}
 			w.free = w.free[:n-1]
 		}
-		if len(meta) > 0 {
-			row.meta = append(row.meta[:0], meta...)
-		} else {
-			row.meta = row.meta[:0]
-		}
-		row.text = append(row.text[:0], text...)
 		w.rows = append(w.rows, row)
 	}
+	dst := &w.rows[w.cursor]
+	if len(meta) > 0 {
+		dst.meta = append(dst.meta[:0], meta...)
+	} else {
+		dst.meta = dst.meta[:0]
+	}
+	dst.text = append(dst.text[:0], text...)
 	w.cursor++
 	return w.trim()
 }
@@ -140,8 +129,8 @@ func (w *rowWindow) eraseBelow() {
 	if w.cursor < len(w.rows) {
 		for i := w.cursor; i < len(w.rows); i++ {
 			w.recycle(w.rows[i])
-			w.rows[i] = pendingRow{}
 		}
+		clear(w.rows[w.cursor:])
 		w.rows = w.rows[:w.cursor]
 	}
 }
@@ -170,6 +159,12 @@ func (w *rowWindow) flushAbove() error {
 func (w *rowWindow) flush() error {
 	for i, row := range w.rows {
 		if err := w.write(row); err != nil {
+			if i > 0 {
+				n := copy(w.rows, w.rows[i:])
+				clear(w.rows[n:])
+				w.rows = w.rows[:n]
+				w.cursor = max(w.cursor-i, 0)
+			}
 			return err
 		}
 		w.recycle(row)

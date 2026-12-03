@@ -74,6 +74,8 @@ func TestFit(t *testing.T) {
 		{"truncates long input with ellipsis", "abcdefghij", 5, "ab..."},
 		{"pads by display width for wide characters", "漢字", 6, "漢字  "},
 		{"zero width returns empty string", "abc", 0, ""},
+		{"wide truncation pads remaining 1 column at width 4", "漢字テスト", 4, "... "},
+		{"wide truncation pads remaining 1 column at width 6", "漢字テスト", 6, "漢... "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -82,5 +84,30 @@ func TestFit(t *testing.T) {
 				t.Errorf("Fit(%q, %d) = %q; want %q", tt.input, tt.width, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFitExactDisplayWidth(t *testing.T) {
+	inputs := []string{
+		"",
+		"a",
+		"abc",
+		"abcdefghij",
+		"漢",
+		"漢字",
+		"漢字テスト",
+		"接続先router1",
+		"a漢b字c",
+	}
+	for _, s := range inputs {
+		for w := 0; w <= 15; w++ {
+			got := Fit(s, w)
+			if !utf8.ValidString(got) {
+				t.Errorf("Fit(%q, %d) = %q; invalid UTF-8", s, w, got)
+			}
+			if cols := String(got); cols != w {
+				t.Errorf("String(Fit(%q, %d)) = %d (%q); want %d", s, w, cols, got, w)
+			}
+		}
 	}
 }

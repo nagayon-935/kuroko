@@ -2,10 +2,55 @@ package logger
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 )
+
+func (w *rowWindow) commit(row pendingRow) error {
+	return w.commitBytes(row.meta, row.text)
+}
+
+type failNthWriter struct {
+	buf       bytes.Buffer
+	failAfter int
+	writes    int
+}
+
+func (w *failNthWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.failAfter > 0 && w.writes >= w.failAfter {
+		return 0, errors.New("injected write failure")
+	}
+	return w.buf.Write(p)
+}
+
+func TestRowWindowPartialFlushShiftsWrittenRows(t *testing.T) {
+	// Each row without meta does 2 Write calls (text + newline).
+	// Row 0 succeeds (writes 1, 2); row 1 fails on write 3 (text).
+	fw := &failNthWriter{failAfter: 3}
+	w := rowWindow{out: fw}
+	for _, s := range []string{"row-0", "row-1", "row-2"} {
+		if err := w.commit(pendingRow{text: []byte(s)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.flush(); err == nil {
+		t.Fatal("expected flush error")
+	}
+	if got, want := fw.buf.String(), "row-0\n"; got != want {
+		t.Fatalf("partial output = %q, want %q", got, want)
+	}
+	// Recover writer and flush remaining rows: row-0 must NOT reappear as a blank line.
+	fw.failAfter = 0
+	if err := w.flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fw.buf.String(), "row-0\nrow-1\nrow-2\n"; got != want {
+		t.Fatalf("final output = %q, want %q", got, want)
+	}
+}
 
 func TestRowWindowCursorUpOverwritesPendingRow(t *testing.T) {
 	var out bytes.Buffer

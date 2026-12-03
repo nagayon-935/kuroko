@@ -1,12 +1,13 @@
 package logstore
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"io/fs"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -32,7 +33,7 @@ func Inspect(root string) (StorageInfo, error) {
 	}
 	result := StorageInfo{Root: abs}
 	entries, err := ListLogFiles(root)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return result, nil
 	}
 	if err != nil {
@@ -60,7 +61,7 @@ func Inspect(root string) (StorageInfo, error) {
 	for _, group := range groups {
 		result.Groups = append(result.Groups, *group)
 	}
-	sort.Slice(result.Groups, func(i, j int) bool { return result.Groups[i].Name < result.Groups[j].Name })
+	slices.SortFunc(result.Groups, func(a, b GroupInfo) int { return cmp.Compare(a.Name, b.Name) })
 	return result, nil
 }
 

@@ -2,17 +2,21 @@ package logstore
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 )
 
-const metadataWindow = 8192
+// MetadataWindow bounds how many leading/trailing bytes are inspected for
+// session header and footer metadata.
+const MetadataWindow = 8192
 
 // Open reads plain or gzip logs through the same interface.
 func Open(path string) (io.ReadCloser, error) {
@@ -103,9 +107,11 @@ func (s Summary) Duration() time.Duration {
 }
 
 var (
-	headerTitleBytes = []byte(HeaderTitle)
-	headerEndPrefix  = []byte("# ---")
-	footerMarker     = []byte("\n# " + SeparatorRule + "\n# Ended   : ")
+	headerTitleBytes  = []byte(HeaderTitle)
+	headerEndPrefix   = []byte("# ---")
+	footerMarker      = []byte("\n# " + SeparatorRule + "\n# Ended   : ")
+	footerEndedPrefix = []byte("# Ended   : ")
+	footerExitPrefix  = []byte("# Exit    : ")
 )
 
 func parseHeader(data []byte) Summary {
@@ -150,15 +156,24 @@ func parseFooter(data []byte) (offset int, ended time.Time, exitCode int, ok boo
 	if i < 0 {
 		return len(data), time.Time{}, 0, false
 	}
-	lines := strings.Split(strings.TrimSpace(string(data[i:])), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[2], "# Exit    : ") {
+	_, rest, ok1 := bytes.Cut(bytes.TrimSpace(data[i:]), []byte{'\n'})
+	endedLine, exitLine, ok2 := bytes.Cut(rest, []byte{'\n'})
+	if !ok1 || !ok2 || bytes.IndexByte(exitLine, '\n') >= 0 {
 		return len(data), time.Time{}, 0, false
 	}
-	ended, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(strings.TrimPrefix(lines[1], "# Ended   : ")))
+	endedBytes, ok := bytes.CutPrefix(endedLine, footerEndedPrefix)
+	if !ok {
+		return len(data), time.Time{}, 0, false
+	}
+	exitBytes, ok := bytes.CutPrefix(exitLine, footerExitPrefix)
+	if !ok {
+		return len(data), time.Time{}, 0, false
+	}
+	ended, err := time.Parse(time.RFC3339Nano, string(bytes.TrimSpace(endedBytes)))
 	if err != nil {
 		return len(data), time.Time{}, 0, false
 	}
-	exitCode, err = strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(lines[2], "# Exit    : ")))
+	exitCode, err = strconv.Atoi(string(bytes.TrimSpace(exitBytes)))
 	if err != nil {
 		return len(data), time.Time{}, 0, false
 	}
@@ -191,7 +206,7 @@ func RotationMetadata(f *os.File) (identified, finished bool) {
 }
 
 func readSummary(r io.Reader) (Summary, error) {
-	head, err := io.ReadAll(io.LimitReader(r, metadataWindow))
+	head, err := io.ReadAll(io.LimitReader(r, MetadataWindow))
 	if err != nil {
 		return Summary{}, err
 	}
@@ -205,16 +220,16 @@ func readSummary(r io.Reader) (Summary, error) {
 	}
 	tail := head
 	if f, ok := r.(*os.File); ok {
-		if len(head) == metadataWindow {
+		if len(head) == MetadataWindow {
 			info, err := f.Stat()
 			if err != nil {
 				return s, err
 			}
-			start := max(info.Size()-metadataWindow, 0)
+			start := max(info.Size()-MetadataWindow, 0)
 			if _, err := f.Seek(start, io.SeekStart); err != nil {
 				return s, err
 			}
-			tail, err = io.ReadAll(io.LimitReader(f, metadataWindow))
+			tail, err = io.ReadAll(io.LimitReader(f, MetadataWindow))
 			if err != nil {
 				return s, err
 			}
@@ -233,27 +248,34 @@ func readSummary(r io.Reader) (Summary, error) {
 	return s, nil
 }
 
+// AppendTail appends p to tail, maintaining at most the last MetadataWindow
+// bytes of the stream without growing past MetadataWindow capacity on large writes.
+func AppendTail(tail, p []byte) []byte {
+	if len(p) >= MetadataWindow {
+		if cap(tail) < MetadataWindow {
+			tail = make([]byte, 0, MetadataWindow)
+		}
+		return append(tail[:0], p[len(p)-MetadataWindow:]...)
+	}
+	if excess := len(tail) + len(p) - MetadataWindow; excess > 0 {
+		copy(tail, tail[excess:])
+		tail = tail[:len(tail)-excess]
+	}
+	return append(tail, p...)
+}
+
 type tailWindow struct{ data []byte }
 
 func (w *tailWindow) Write(p []byte) (int, error) {
-	n := len(p)
-	if n >= metadataWindow {
-		w.data = append(w.data[:0], p[n-metadataWindow:]...)
-	} else {
-		if excess := len(w.data) + n - metadataWindow; excess > 0 {
-			copy(w.data, w.data[excess:])
-			w.data = w.data[:len(w.data)-excess]
-		}
-		w.data = append(w.data, p...)
-	}
-	return n, nil
+	w.data = AppendTail(w.data, p)
+	return len(p), nil
 }
 
 // LatestLogFile chooses by session start, falling back to mtime for logs
 // without a kuroko header. Only the header is read, even for large gzip logs.
 func LatestLogFile(dir string) (string, error) {
 	entries, err := ListLogFiles(dir)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("no saved logs in %s", dir)
 	}
 	if err != nil {
@@ -272,7 +294,7 @@ func LatestLogFile(dir string) (string, error) {
 		if err != nil {
 			continue
 		}
-		head, readErr := io.ReadAll(io.LimitReader(r, metadataWindow))
+		head, readErr := io.ReadAll(io.LimitReader(r, MetadataWindow))
 		r.Close()
 		if readErr != nil {
 			continue
@@ -282,7 +304,7 @@ func LatestLogFile(dir string) (string, error) {
 			started = info.ModTime()
 		}
 		modified := info.ModTime()
-		if latest == "" || started.After(latestTime) || (started.Equal(latestTime) && (modified.After(latestModified) || modified.Equal(latestModified) && path > latest)) {
+		if latest == "" || cmp.Or(started.Compare(latestTime), modified.Compare(latestModified), cmp.Compare(path, latest)) > 0 {
 			latest, latestTime = path, started
 			latestModified = modified
 		}

@@ -104,3 +104,79 @@ func TestEditLine(t *testing.T) {
 		})
 	}
 }
+
+func TestIsQuitKey(t *testing.T) {
+	for _, key := range [][]byte{{'q'}, {KeyEsc}, {KeyCtrlC}} {
+		if !IsQuitKey(key) {
+			t.Errorf("IsQuitKey(%q) = false; want true", key)
+		}
+	}
+	for _, key := range [][]byte{{}, {'j'}, {'Q'}, []byte("\x1b[A")} {
+		if IsQuitKey(key) {
+			t.Errorf("IsQuitKey(%q) = true; want false", key)
+		}
+	}
+}
+
+func TestParseNav(t *testing.T) {
+	tests := []struct {
+		name   string
+		key    []byte
+		want   Nav
+		wantOK bool
+	}{
+		{"j", []byte("j"), NavDown, true},
+		{"k", []byte("k"), NavUp, true},
+		{"down arrow", []byte("\x1b[B"), NavDown, true},
+		{"up arrow", []byte("\x1b[A"), NavUp, true},
+		{"ctrl+d", []byte{KeyCtrlD}, NavPageDown, true},
+		{"ctrl+u", []byte{KeyCtrlU}, NavPageUp, true},
+		{"page down", []byte("\x1b[6~"), NavPageDown, true},
+		{"page up", []byte("\x1b[5~"), NavPageUp, true},
+		{"g", []byte("g"), NavTop, true},
+		{"G", []byte("G"), NavBottom, true},
+		{"home CSI", []byte("\x1b[H"), NavTop, true},
+		{"home SS3", []byte("\x1bOH"), NavTop, true},
+		{"home tilde", []byte("\x1b[1~"), NavTop, true},
+		{"end CSI", []byte("\x1b[F"), NavBottom, true},
+		{"end SS3", []byte("\x1bOF"), NavBottom, true},
+		{"end tilde", []byte("\x1b[4~"), NavBottom, true},
+		{"unknown", []byte("x"), 0, false},
+		{"right arrow", []byte("\x1b[C"), 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := ParseNav(tt.key)
+			if got != tt.want || ok != tt.wantOK {
+				t.Errorf("ParseNav(%q) = %v, %v; want %v, %v", tt.key, got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestStepIndexAndClampIndex(t *testing.T) {
+	if got := ClampIndex(5, 0); got != 0 {
+		t.Errorf("ClampIndex(5, 0) = %d; want 0", got)
+	}
+	if got := ClampIndex(-2, 5); got != 0 {
+		t.Errorf("ClampIndex(-2, 5) = %d; want 0", got)
+	}
+	if got := ClampIndex(10, 5); got != 4 {
+		t.Errorf("ClampIndex(10, 5) = %d; want 4", got)
+	}
+	if got := StepIndex(0, 0, 10, NavDown); got != 0 {
+		t.Errorf("StepIndex empty = %d; want 0", got)
+	}
+	if got := StepIndex(3, 25, 10, NavPageUp); got != 0 {
+		t.Errorf("StepIndex page up clamp = %d; want 0", got)
+	}
+	if got := StepIndex(20, 25, 10, NavPageDown); got != 24 {
+		t.Errorf("StepIndex page down clamp = %d; want 24", got)
+	}
+	if got := StepIndex(12, 25, 10, NavTop); got != 0 {
+		t.Errorf("StepIndex top = %d; want 0", got)
+	}
+	if got := StepIndex(12, 25, 10, NavBottom); got != 24 {
+		t.Errorf("StepIndex bottom = %d; want 24", got)
+	}
+}

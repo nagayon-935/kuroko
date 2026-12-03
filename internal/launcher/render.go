@@ -11,11 +11,6 @@ import (
 
 const wideMenuThreshold = 70
 
-func listBodyHeight(width, height int) int {
-	_, _, _, _, listHeight, _, _ := menuLayout(width, height)
-	return listHeight
-}
-
 func menuLayout(width, height int) (cols, rows, body, listWidth, listHeight, previewWidth, previewHeight int) {
 	// Leave the last column unused to avoid autowrap at the terminal edge.
 	cols = max(1, width-1)
@@ -53,7 +48,7 @@ func (p *prompt) previewText(title string, items []string, selected int) string 
 	}
 }
 
-func (p *prompt) drawMenu(title string, items []string, selected, scroll, previewScroll, width, height int, query string, manual, back bool) int {
+func (p *prompt) drawMenu(title string, items []string, selected, scroll, previewScroll, width, height int, query string, manual, back bool) (int, int) {
 	cols, totalRows, body, listWidth, listHeight, previewWidth, previewHeight := menuLayout(width, height)
 	if len(items) > 0 {
 		selected = min(max(0, selected), len(items)-1)
@@ -77,7 +72,7 @@ func (p *prompt) drawMenu(title string, items []string, selected, scroll, previe
 	renderBodyRows(rows[3:3+body], items, lines, selected, scroll, previewScroll, cols, listWidth, listHeight, previewWidth)
 	rows[totalRows-1] = menuFooter(cols, manual, back)
 	writeMenuFrame(p.out, rows, cols)
-	return previewScroll
+	return scroll, previewScroll
 }
 
 func renderBodyRows(dst, items, lines []string, selected, scroll, previewScroll, cols, listWidth, listHeight, previewWidth int) {

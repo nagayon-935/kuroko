@@ -9,13 +9,13 @@ import (
 // wideContinuation marks the second terminal column occupied by an East
 // Asian Wide/Fullwidth rune (see internal/textwidth). It lets lineBuffer be
 // indexed directly by column — matching how a real terminal's cell grid
-// works — while renderLine skips these placeholder cells when reassembling
+// works — while renderLineInto skips these placeholder cells when reassembling
 // the actual text.
 const wideContinuation rune = 0
 
 // gapCell marks a column that was skipped over by cursor movement (CSI C)
 // and never written. It renders as a space, but unlike a written space it
-// shows where separately drawn text begins — see lineBuffer.text.
+// shows where separately drawn text begins — see lineBuffer.visibleEnd.
 const gapCell rune = -1
 
 // lineBuffer models the terminal row currently being written: one cell per
@@ -29,7 +29,7 @@ type lineBuffer struct {
 	steppedBack bool
 }
 
-// text renders the row as it should be logged.
+// visibleEnd returns the display-column limit of the row as it should be logged.
 //
 // After a carriage return the row is rendered up to the cursor: readline's
 // accept-line redraw reprints a shorter line over the old one without
@@ -56,11 +56,7 @@ func (b *lineBuffer) visibleEnd() int {
 	return end
 }
 
-func (b *lineBuffer) text() []byte {
-	return renderLine(b.cells[:b.visibleEnd()])
-}
-
-// textInto renders the row like text, reusing dst's backing array when large enough.
+// textInto renders the row, reusing dst's backing array when large enough.
 func (b *lineBuffer) textInto(dst []byte) []byte {
 	return renderLineInto(dst, b.cells[:b.visibleEnd()])
 }
@@ -179,14 +175,10 @@ func (b *lineBuffer) setCell(col int, r rune) {
 	}
 }
 
-// renderLine reassembles the text represented by a column-indexed cell
-// slice, skipping wideContinuation placeholder cells and rendering gaps as
-// spaces. It is the inverse of
-// lineBuffer.put, which spreads one rune across 1 or 2 columns.
-func renderLine(cells []rune) []byte {
-	return renderLineInto(nil, cells)
-}
-
+// renderLineInto reassembles the text represented by a column-indexed cell
+// slice into dst, skipping wideContinuation placeholder cells and rendering
+// gaps as spaces. It is the inverse of lineBuffer.put, which spreads one rune
+// across 1 or 2 columns.
 func renderLineInto(dst []byte, cells []rune) []byte {
 	if cap(dst) < len(cells) {
 		dst = make([]byte, 0, max(len(cells)*2, 64))

@@ -71,7 +71,7 @@ func ResolveLogFile(arg string, logDir func() (string, error)) (string, error) {
 		return cleaned, nil
 	}
 	entries, err := ListLogFiles(dir)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return cleaned, nil
 	}
 	if err != nil {

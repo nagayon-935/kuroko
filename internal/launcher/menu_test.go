@@ -69,8 +69,25 @@ func TestPreviewWrappingAndScrolling(t *testing.T) {
 	}
 	var out bytes.Buffer
 	p := prompt{out: &out, previews: map[string]string{"router": strings.Repeat("setting\n", 30) + "last-setting"}}
-	scroll := p.drawMenu("SSH host", []string{"router"}, 0, 0, 999, 80, 24, "", true, true)
+	_, scroll := p.drawMenu("SSH host", []string{"router"}, 0, 0, 999, 80, 24, "", true, true)
 	if !strings.Contains(out.String(), "last-setting") || scroll >= 999 {
 		t.Fatal("preview scroll was not clamped to last line")
+	}
+}
+
+func TestFuzzyMatchZeroAllocs(t *testing.T) {
+	if !fuzzyMatch("Router-Edge-01", "re01") || fuzzyMatch("Router-Edge-01", "xyz") {
+		t.Fatal("fuzzyMatch ASCII mismatch")
+	}
+	if !fuzzyMatch("東京ルータ01", "京タ1") {
+		t.Fatal("fuzzyMatch UTF-8 mismatch")
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		if !fuzzyMatch("Router-Edge-01-Core", "rec") {
+			t.Fatal("unexpected mismatch")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("fuzzyMatch allocated %v times; want 0", allocs)
 	}
 }

@@ -92,19 +92,6 @@ func scanNWPrompt(line []byte) (nwPromptMatch, bool) {
 	}, true
 }
 
-// matchNWPrompt returns the same 10-element submatch index slice as
-// nwPromptRe.FindSubmatchIndex (unmatched optional groups are -1), or nil.
-func matchNWPrompt(line []byte) []int {
-	m, ok := scanNWPrompt(line)
-	if !ok {
-		return nil
-	}
-	if m.modeStart < 0 {
-		return []int{0, m.end, 0, m.hostEnd, -1, -1, -1, -1, m.indIdx, m.end}
-	}
-	return []int{0, m.end, 0, m.hostEnd, m.hostEnd, m.modeEnd + 1, m.modeStart, m.modeEnd, m.indIdx, m.end}
-}
-
 func isASCIILetter(c byte) bool { return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' }
 func isASCIIAlnum(c byte) bool  { return isASCIILetter(c) || c >= '0' && c <= '9' }
 func isModeByte(c byte) bool    { return isASCIIAlnum(c) || c == '.' || c == '_' || c == '-' }
@@ -121,6 +108,15 @@ func splitNWPrompt(line []byte) (prompt, cmd []byte, ok bool) {
 		cmd = line[m.end:]
 	}
 	return line[:m.end], cmd, true
+}
+
+// SplitAnyPrompt splits a shell or network-device prompt from any trailing
+// command without allocating strings.
+func SplitAnyPrompt(line []byte) (prompt, cmd []byte, ok bool) {
+	if p, c := SplitPrompt(line); p != nil {
+		return p, c, true
+	}
+	return splitNWPrompt(line)
 }
 
 // SplitPromptInfo analyses line and returns:

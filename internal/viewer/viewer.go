@@ -11,11 +11,8 @@ import (
 
 	"github.com/nagayon-935/kuroko/internal/logger"
 	"github.com/nagayon-935/kuroko/internal/logstore"
+	"github.com/nagayon-935/kuroko/internal/tui"
 )
-
-// chromeHeight is the number of terminal rows consumed by the header, the
-// blank spacer line, and the footer, leaving the remainder for the body.
-const chromeHeight = 3
 
 type CommandMetadata struct {
 	Timestamp    string
@@ -47,12 +44,12 @@ type Viewer struct {
 	allCmds            []CommandMetadata
 	filteredIdx        []int // Indices into allCmds matching current search
 	selected           int   // Index into filteredIdx
-	searchQuery        string
-	savedCmdFilter     string // command filter saved when entering search mode
-	savedOutputQuery   string // output query saved when entering output search
+	cmdFilter          string
+	outputQuery        string
+	prompt             string
+	savedQuery         string // query saved when entering search mode
 	inSearch           bool
 	searchMode         SearchMode
-	outputQuery        string
 	matchLines         []int // Indices of command output lines matching outputQuery
 	activeMatch        int   // Index into matchLines
 	width              int
@@ -118,22 +115,23 @@ func loadSession(logPath string) (*Viewer, error) {
 // gzip trailer when it looks plausible (see gzipSizeHint), else just grow.
 func readLog(r io.Reader, logPath string) ([]byte, error) {
 	var buf bytes.Buffer
-	if strings.HasSuffix(logPath, ".gz") {
-		if n := gzipSizeHint(logPath); n > 0 {
-			buf.Grow(n + bytes.MinRead)
-		}
-		if _, err := buf.ReadFrom(r); err != nil {
-			return nil, err
-		}
-		return buf.Bytes(), nil
-	}
-	if info, err := os.Stat(logPath); err == nil && info.Size() > 0 {
-		buf.Grow(int(info.Size()) + bytes.MinRead)
+	if n := logSizeHint(logPath); n > 0 {
+		buf.Grow(n + bytes.MinRead)
 	}
 	if _, err := buf.ReadFrom(r); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func logSizeHint(logPath string) int {
+	if strings.HasSuffix(logPath, ".gz") {
+		return gzipSizeHint(logPath)
+	}
+	if info, err := os.Stat(logPath); err == nil && info.Size() > 0 {
+		return int(info.Size())
+	}
+	return 0
 }
 
 // gzipSizeHint returns the decompressed size recorded in the trailing ISIZE
@@ -180,20 +178,10 @@ func gzipSizeHint(path string) int {
 // where the empty output splits into a single empty line.
 func splitOutputLines(data []byte) [][]byte {
 	lines := make([][]byte, 0, bytes.Count(data, []byte{'\n'})+1)
-	for pos := 0; ; {
-		rest := data[pos:]
-		nl := bytes.IndexByte(rest, '\n')
-		line := rest
-		if nl >= 0 {
-			line = rest[:nl]
-		}
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
 		if !logstore.IsCommandMeta(line) {
 			lines = append(lines, line)
 		}
-		if nl < 0 {
-			break
-		}
-		pos += nl + 1
 	}
 	if len(lines) == 0 {
 		lines = append(lines, data[:0])
@@ -296,13 +284,9 @@ func containsFoldASCII(line []byte, lowerQuery string) bool {
 }
 
 // bodyHeight returns the number of rows available for the timeline/output
-// body, reserving chromeHeight rows for the header, spacer, and footer.
+// body, reserving tui.ChromeHeight rows for the header, spacer, and footer.
 func (v *Viewer) bodyHeight() int {
-	h := v.height - chromeHeight
-	if h < 1 {
-		h = 1
-	}
-	return h
+	return tui.BodyHeight(v.height)
 }
 
 func (v *Viewer) scrollToLine(targetLine int, bodyHeight int) {
@@ -392,9 +376,9 @@ func (v *Viewer) parseMetadata() {
 			var command string
 
 			// For backwards compatibility, handle old format "timestamp|command"
-			if idx := strings.Index(payload, "|"); idx >= 0 {
-				timestamp = payload[:idx]
-				command = payload[idx+1:]
+			if ts, cmd, ok := strings.Cut(payload, "|"); ok {
+				timestamp = ts
+				command = cmd
 			} else {
 				timestamp = payload
 				// Extract command from the next line (prompt + command). The
@@ -404,7 +388,7 @@ func (v *Viewer) parseMetadata() {
 					if e := bytes.IndexByte(next, '\n'); e >= 0 {
 						next = next[:e]
 					}
-					_, cmdBytes, _ := logger.SplitPromptInfo(next)
+					_, cmdBytes, _ := logger.SplitAnyPrompt(next)
 					if len(cmdBytes) > 0 {
 						command = string(cmdBytes)
 					} else {
@@ -431,18 +415,13 @@ func (v *Viewer) parseMetadata() {
 
 func (v *Viewer) updateFilter() {
 	v.filteredIdx = nil
-	query := strings.ToLower(v.searchQuery)
+	query := strings.ToLower(v.cmdFilter)
 	for i, c := range v.allCmds {
 		if query == "" || (!c.WholeSession && strings.Contains(strings.ToLower(c.Command), query)) {
 			v.filteredIdx = append(v.filteredIdx, i)
 		}
 	}
-	if v.selected >= len(v.filteredIdx) {
-		v.selected = len(v.filteredIdx) - 1
-	}
-	if v.selected < 0 {
-		v.selected = 0
-	}
+	v.selected = tui.ClampIndex(v.selected, len(v.filteredIdx))
 }
 
 func (v *Viewer) moveTimeline(delta int) {
@@ -458,20 +437,13 @@ func (v *Viewer) scrollOutput(delta int) {
 	v.outputScroll = max(0, min(v.outputScroll+delta, max(0, len(v.currentOutputLines)-bodyHeight)))
 }
 
-func (v *Viewer) stepActivePane(timelineDelta, outputDelta int) {
-	if v.activePane == PaneTimeline {
-		v.moveTimeline(timelineDelta)
-	} else {
-		v.scrollOutput(outputDelta)
-	}
-}
-
 func (v *Viewer) onSearchQueryChanged() {
 	if v.searchMode == SearchCommands {
+		v.cmdFilter = v.prompt
 		v.updateFilter()
 		v.updateOutput()
 	} else {
-		v.outputQuery = v.searchQuery
+		v.outputQuery = v.prompt
 		v.updateMatches()
 		if len(v.matchLines) > 0 {
 			v.scrollToLine(v.matchLines[v.activeMatch], v.bodyHeight())

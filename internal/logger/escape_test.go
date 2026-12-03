@@ -36,36 +36,36 @@ func TestNormalizeLineEndings(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := string(normalizeLineEndings([]byte(tt.input)))
+			got := string(normalizeLineEndingsInto(nil, []byte(tt.input)))
 			if got != tt.want {
-				t.Errorf("normalizeLineEndings(%q)\n got  %q\n want %q", tt.input, got, tt.want)
+				t.Errorf("normalizeLineEndingsInto(%q)\n got  %q\n want %q", tt.input, got, tt.want)
 			}
 		})
 	}
 }
 
-// TestIsCompleteEscape covers OSC-terminated and two-char escape sequence detection.
-func TestIsCompleteEscape(t *testing.T) {
+// TestIncompleteEscapePrefix covers trailing CSI escape sequence detection.
+func TestIncompleteEscapePrefix(t *testing.T) {
 	tests := []struct {
 		name string
-		seq  []byte
-		want bool
+		data []byte
+		want int
 	}{
-		{"OSC with BEL", []byte("\x1b]0;title\x07"), true},
-		{"OSC with ESC ST", []byte("\x1b]0;title\x1b\\"), true},
-		{"OSC with bare ESC is incomplete", []byte("\x1b]0;title\x1b"), false},
-		{"OSC incomplete", []byte("\x1b]0;title"), false},
-		{"two-char ESC M", []byte("\x1bM"), true},
-		{"two-char only ESC", []byte("\x1b"), false},
-		{"CSI complete", []byte("\x1b[2J"), true},
-		{"CSI incomplete", []byte("\x1b[2"), false},
-		{"empty", []byte{}, false},
+		{"bare ESC", []byte("abc\x1b"), 1},
+		{"CSI incomplete", []byte("abc\x1b[2"), 3},
+		{"CSI private incomplete", []byte("abc\x1b[?1049"), 7},
+		{"CSI complete", []byte("abc\x1b[2J"), 0},
+		{"CSI cancelled by CAN", []byte("abc\x1b[2\x18"), 0},
+		{"CSI cancelled by SUB", []byte("abc\x1b[2\x1a"), 0},
+		{"OSC not buffered", []byte("abc\x1b]0;title"), 0},
+		{"two-char ESC M not buffered", []byte("abc\x1bM"), 0},
+		{"empty", []byte{}, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := isCompleteEscape(tt.seq)
+			got := incompleteEscapePrefix(tt.data)
 			if got != tt.want {
-				t.Errorf("isCompleteEscape(%q) = %v, want %v", tt.seq, got, tt.want)
+				t.Errorf("incompleteEscapePrefix(%q) = %d, want %d", tt.data, got, tt.want)
 			}
 		})
 	}

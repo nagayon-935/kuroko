@@ -63,43 +63,31 @@ func ParseMouse(key []byte) (Mouse, bool) {
 		return Mouse{}, false
 	}
 	rest := key[len(mousePrefix):]
-	btn, rest, ok := parseUintField(rest, ';')
-	if !ok {
+	btn, sep, rest, ok := parseUint(rest)
+	if !ok || sep != ';' {
 		return Mouse{Button: -1}, true
 	}
-	x, rest, ok := parseUintField(rest, ';')
-	if !ok {
+	x, sep, rest, ok := parseUint(rest)
+	if !ok || sep != ';' {
 		return Mouse{Button: -1}, true
 	}
-	y, rest, ok := parseMouseTail(rest)
-	if !ok {
+	y, sep, _, ok := parseUint(rest)
+	if !ok || (sep != 'M' && sep != 'm') {
 		return Mouse{Button: -1}, true
 	}
-	return Mouse{Button: btn, X: x, Y: y, Release: rest[0] == 'm'}, true
+	return Mouse{Button: btn, X: x, Y: y, Release: sep == 'm'}, true
 }
 
-func parseUintField(b []byte, sep byte) (val int, rest []byte, ok bool) {
+func parseUint(b []byte) (val int, sep byte, rest []byte, ok bool) {
 	i := 0
 	for i < len(b) && b[i] >= '0' && b[i] <= '9' {
 		val = val*10 + int(b[i]-'0')
 		i++
 	}
-	if i == 0 || i >= len(b) || b[i] != sep {
-		return 0, nil, false
+	if i == 0 || i >= len(b) {
+		return 0, 0, nil, false
 	}
-	return val, b[i+1:], true
-}
-
-func parseMouseTail(b []byte) (val int, rest []byte, ok bool) {
-	i := 0
-	for i < len(b) && b[i] >= '0' && b[i] <= '9' {
-		val = val*10 + int(b[i]-'0')
-		i++
-	}
-	if i == 0 || i >= len(b) || (b[i] != 'M' && b[i] != 'm') {
-		return 0, nil, false
-	}
-	return val, b[i:], true
+	return val, b[i], b[i+1:], true
 }
 
 // CSIKey returns the final byte of a three-byte CSI sequence such as an
@@ -168,6 +156,97 @@ func PageDir(key []byte) int {
 		}
 	}
 	return 0
+}
+
+// IsQuitKey reports whether key is a standard quit key ('q', Esc, or Ctrl+C).
+func IsQuitKey(key []byte) bool {
+	return len(key) == 1 && (key[0] == 'q' || key[0] == KeyEsc || key[0] == KeyCtrlC)
+}
+
+// Nav represents a vertical navigation action.
+type Nav int
+
+const (
+	NavUp Nav = iota
+	NavDown
+	NavPageUp
+	NavPageDown
+	NavTop
+	NavBottom
+)
+
+// ParseNav reports whether key is a vertical navigation key ('j'/'k', Up/Down,
+// Ctrl+U/Ctrl+D, PageUp/PageDown, 'g'/'G', Home/End) and returns its Nav action.
+func ParseNav(key []byte) (Nav, bool) {
+	if len(key) == 1 {
+		switch key[0] {
+		case 'k':
+			return NavUp, true
+		case 'j':
+			return NavDown, true
+		case KeyCtrlU:
+			return NavPageUp, true
+		case KeyCtrlD:
+			return NavPageDown, true
+		case 'g':
+			return NavTop, true
+		case 'G':
+			return NavBottom, true
+		}
+		return 0, false
+	}
+	if IsHomeKey(key) {
+		return NavTop, true
+	}
+	if IsEndKey(key) {
+		return NavBottom, true
+	}
+	switch PageDir(key) {
+	case -1:
+		return NavPageUp, true
+	case 1:
+		return NavPageDown, true
+	}
+	if c, ok := CSIKey(key); ok {
+		switch c {
+		case 'A':
+			return NavUp, true
+		case 'B':
+			return NavDown, true
+		}
+	}
+	return 0, false
+}
+
+// ClampIndex clamps selected into [0, count-1], returning 0 when count <= 0.
+func ClampIndex(selected, count int) int {
+	if count <= 0 {
+		return 0
+	}
+	return max(0, min(selected, count-1))
+}
+
+// StepIndex applies nav to cur within a list of count items using page as
+// the page size, clamping the result to [0, count-1] (or 0 when count <= 0).
+func StepIndex(cur, count, page int, nav Nav) int {
+	if count <= 0 {
+		return 0
+	}
+	switch nav {
+	case NavUp:
+		cur--
+	case NavDown:
+		cur++
+	case NavPageUp:
+		cur -= page
+	case NavPageDown:
+		cur += page
+	case NavTop:
+		return 0
+	case NavBottom:
+		return count - 1
+	}
+	return ClampIndex(cur, count)
 }
 
 // EditResult describes what EditLine did with a key.

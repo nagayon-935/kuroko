@@ -1,13 +1,11 @@
 package viewer
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/nagayon-935/kuroko/internal/logsearch"
-	"github.com/nagayon-935/kuroko/internal/textwidth"
 	"github.com/nagayon-935/kuroko/internal/tui"
 )
 
@@ -43,32 +41,17 @@ func RunPicker(matches []logsearch.Match, capped bool) error {
 }
 
 func (p *matchPicker) loop() error {
-	t, err := tui.Open()
-	if err != nil {
-		return err
-	}
-	defer t.Close()
-
-	for {
-		p.draw()
-
-		key, err := tui.ReadKey()
-		if err != nil {
-			return err
-		}
-		if len(key) == 0 {
-			continue
-		}
+	return tui.Run(p.draw, func(t *tui.Terminal, key []byte) (bool, error) {
 		p.statusMessage = ""
 		switch p.handleInput(key) {
 		case pickerQuit:
-			return nil
+			return true, nil
 		case pickerOpen:
-			if err := p.openSelected(t); err != nil {
-				return err
-			}
+			return false, p.openSelected(t)
+		default:
+			return false, nil
 		}
-	}
+	})
 }
 
 // handleInput applies a raw key read (single key, escape sequence or mouse
@@ -77,46 +60,15 @@ func (p *matchPicker) handleInput(key []byte) pickerAction {
 	if m, ok := tui.ParseMouse(key); ok {
 		return p.handleMouse(m)
 	}
-	if len(key) == 1 {
-		switch key[0] {
-		case 'q', tui.KeyEsc, tui.KeyCtrlC:
-			return pickerQuit
-		case 'j':
-			p.move(1)
-		case 'k':
-			p.move(-1)
-		case 'g':
-			p.selected = 0
-		case 'G':
-			p.selected = len(p.matches) - 1
-		case tui.KeyCtrlD:
-			p.move(p.bodyHeight())
-		case tui.KeyCtrlU:
-			p.move(-p.bodyHeight())
-		case tui.KeyCR, tui.KeyLF:
-			return pickerOpen
-		}
+	if tui.IsQuitKey(key) {
+		return pickerQuit
+	}
+	if nav, ok := tui.ParseNav(key); ok {
+		p.selected = tui.StepIndex(p.selected, len(p.matches), p.bodyHeight(), nav)
 		return pickerNone
 	}
-	if tui.IsHomeKey(key) {
-		p.selected = 0
-		return pickerNone
-	}
-	if tui.IsEndKey(key) {
-		p.selected = len(p.matches) - 1
-		return pickerNone
-	}
-	if dir := tui.PageDir(key); dir != 0 {
-		p.move(dir * p.bodyHeight())
-		return pickerNone
-	}
-	if c, ok := tui.CSIKey(key); ok {
-		switch c {
-		case 'A':
-			p.move(-1)
-		case 'B':
-			p.move(1)
-		}
+	if len(key) == 1 && (key[0] == tui.KeyCR || key[0] == tui.KeyLF) {
+		return pickerOpen
 	}
 	return pickerNone
 }
@@ -131,7 +83,7 @@ func (p *matchPicker) handleMouse(m tui.Mouse) pickerAction {
 		if m.Release {
 			return pickerNone
 		}
-		if idx := tui.ClickRowToIndex(m.Y-3, p.scroll, len(p.matches)); idx >= 0 {
+		if idx := tui.BodyClickIndex(m.Y, p.scroll, len(p.matches)); idx >= 0 {
 			if idx == p.selected {
 				return pickerOpen
 			}
@@ -143,11 +95,11 @@ func (p *matchPicker) handleMouse(m tui.Mouse) pickerAction {
 
 // move shifts the selection by delta, clamped to the list.
 func (p *matchPicker) move(delta int) {
-	p.selected = max(0, min(p.selected+delta, len(p.matches)-1))
+	p.selected = tui.ClampIndex(p.selected+delta, len(p.matches))
 }
 
 func (p *matchPicker) bodyHeight() int {
-	return max(1, p.height-chromeHeight)
+	return tui.BodyHeight(p.height)
 }
 
 // openSelected hands the terminal to the viewer for the selected match and
@@ -168,23 +120,9 @@ func (p *matchPicker) openSelected(t *tui.Terminal) error {
 
 func (p *matchPicker) draw() {
 	p.width, p.height = tui.Size()
-
-	var out bytes.Buffer
-	out.WriteString(tui.Home)
-
-	bodyHeight := p.bodyHeight()
-	p.scroll = tui.FollowSelection(p.selected, p.scroll, bodyHeight)
-
+	p.scroll = tui.FollowSelection(p.selected, p.scroll, p.bodyHeight())
 	header := fmt.Sprintf(" kuroko grep results  [ %d matches ]", len(p.matches))
-	out.WriteString(tui.Inverse(textwidth.Fit(header, p.width)) + tui.ClearEOL + "\r\n")
-	out.WriteString(tui.ClearEOL + "\r\n")
-	for r := 0; r < bodyHeight; r++ {
-		out.WriteString(p.rowText(r) + tui.ClearEOL + "\r\n")
-	}
-	out.WriteString(tui.MoveToRow(p.height))
-	out.WriteString(tui.Inverse(textwidth.Fit(p.footerText(), p.width)) + tui.ClearEOL)
-
-	os.Stdout.Write(out.Bytes())
+	tui.WriteFrame(os.Stdout, p.width, p.height, header, p.footerText(), p.rowText)
 }
 
 // rowText renders body row r as "relpath:line:text", exactly p.width columns.
@@ -194,15 +132,8 @@ func (p *matchPicker) rowText(r int) string {
 		return strings.Repeat(" ", p.width)
 	}
 	m := p.matches[row]
-	indicator := "  "
-	if row == p.selected {
-		indicator = "> "
-	}
-	line := textwidth.Fit(indicator+tui.Plain(fmt.Sprintf("%s:%d:%s", m.RelativePath, m.Line, m.Text)), p.width)
-	if row == p.selected {
-		line = tui.Inverse(line)
-	}
-	return line
+	text := tui.Plain(fmt.Sprintf("%s:%d:%s", m.RelativePath, m.Line, m.Text))
+	return tui.FormatListRow(text, p.width, row == p.selected)
 }
 
 func (p *matchPicker) footerText() string {

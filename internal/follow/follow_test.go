@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nagayon-935/kuroko/internal/logstore"
 )
 
 const (
@@ -270,10 +272,10 @@ func TestFollowErrors(t *testing.T) {
 }
 
 func TestAppendTailKeepsOnlyTheLastWindow(t *testing.T) {
-	big := bytes.Repeat([]byte("a"), tailWindow)
-	got := appendTail(append([]byte(nil), big...), []byte("zz"))
-	if len(got) != tailWindow || !bytes.HasSuffix(got, []byte("zz")) {
-		t.Fatalf("appendTail len=%d suffix=%q", len(got), got[len(got)-2:])
+	big := bytes.Repeat([]byte("a"), logstore.MetadataWindow)
+	got := logstore.AppendTail(append([]byte(nil), big...), []byte("zz"))
+	if len(got) != logstore.MetadataWindow || !bytes.HasSuffix(got, []byte("zz")) {
+		t.Fatalf("AppendTail len=%d suffix=%q", len(got), got[len(got)-2:])
 	}
 }
 

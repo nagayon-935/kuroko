@@ -3,7 +3,7 @@ package launcher
 import (
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 )
 
 // serialDevicePatterns name USB serial adapters: tty.usbserial-* and
@@ -25,6 +25,6 @@ func serialDevices(root string) ([]string, error) {
 			}
 		}
 	}
-	sort.Strings(devices)
+	slices.Sort(devices)
 	return devices, nil
 }

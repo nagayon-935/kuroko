@@ -168,14 +168,14 @@ func TestUpdateFilter(t *testing.T) {
 	}
 
 	// Empty query: all commands included
-	v.searchQuery = ""
+	v.cmdFilter = ""
 	v.updateFilter()
 	if len(v.filteredIdx) != 3 {
 		t.Errorf("empty query: expected 3 results, got %d", len(v.filteredIdx))
 	}
 
 	// Case-insensitive substring search
-	v.searchQuery = "CAT"
+	v.cmdFilter = "CAT"
 	v.updateFilter()
 	if len(v.filteredIdx) != 1 {
 		t.Errorf("'CAT' query: expected 1, got %d", len(v.filteredIdx))
@@ -185,14 +185,14 @@ func TestUpdateFilter(t *testing.T) {
 	}
 
 	// Multi-match: "." is in "cat file.txt" and "vim config.go" but not "ls"
-	v.searchQuery = "."
+	v.cmdFilter = "."
 	v.updateFilter()
 	if len(v.filteredIdx) != 2 {
 		t.Errorf("'.' query: expected 2, got %d", len(v.filteredIdx))
 	}
 
 	// No match: filteredIdx is empty, selected is clamped to 0
-	v.searchQuery = "xxxxxxxx"
+	v.cmdFilter = "xxxxxxxx"
 	v.selected = 5
 	v.updateFilter()
 	if len(v.filteredIdx) != 0 {
@@ -272,7 +272,7 @@ func TestViewerDrawInSearch(t *testing.T) {
 		t.Fatalf("newViewer(): %v", err)
 	}
 	v.inSearch = true
-	v.searchQuery = "ls"
+	v.prompt = "ls"
 	v.draw()
 }
 
@@ -597,7 +597,7 @@ func TestViewerDrawSearchOutputMode(t *testing.T) {
 	}
 	v.inSearch = true
 	v.searchMode = SearchOutput
-	v.searchQuery = "file"
+	v.prompt = "file"
 	v.draw()
 }
 
@@ -621,7 +621,7 @@ func TestViewerDrawHeaderAndFooterAlignWithWideCharacters(t *testing.T) {
 	v.width, v.height = 80, 24
 	v.inSearch = true
 	v.searchMode = SearchCommands
-	v.searchQuery = "接続確認スイッチ"
+	v.prompt = "接続確認スイッチ"
 
 	restore := captureStdout(t)
 	v.draw()
@@ -788,9 +788,12 @@ func TestViewerSearchPreservesCommandFilterAndSupportsCancel(t *testing.T) {
 	// 2. Search output with "f" -> "hello" + Enter; timeline filter "cat" must remain intact.
 	v.handleKey('f')
 	v.handleSearchKey([]byte("hello"))
+	if v.cmdFilter != "cat" {
+		t.Errorf("command filter cmdFilter = %q during output search; want %q", v.cmdFilter, "cat")
+	}
 	v.handleSearchKey([]byte{'\r'})
-	if v.searchQuery != "cat" {
-		t.Errorf("command filter searchQuery = %q; want %q preserved after output search", v.searchQuery, "cat")
+	if v.cmdFilter != "cat" {
+		t.Errorf("command filter cmdFilter = %q; want %q preserved after output search", v.cmdFilter, "cat")
 	}
 	if v.outputQuery != "hello" || len(v.matchLines) != 1 {
 		t.Errorf("outputQuery = %q, matches = %v; want 'hello' with 1 match", v.outputQuery, v.matchLines)
@@ -808,8 +811,8 @@ func TestViewerSearchPreservesCommandFilterAndSupportsCancel(t *testing.T) {
 	v.handleKey('/')
 	v.handleSearchKey([]byte("zzz"))
 	v.handleSearchKey([]byte{27})
-	if v.searchQuery != "cat" || len(v.filteredIdx) != 1 {
-		t.Errorf("after Esc cancel on /: searchQuery = %q, filteredIdx = %v; want 'cat' restored", v.searchQuery, v.filteredIdx)
+	if v.cmdFilter != "cat" || len(v.filteredIdx) != 1 {
+		t.Errorf("after Esc cancel on /: cmdFilter = %q, filteredIdx = %v; want 'cat' restored", v.cmdFilter, v.filteredIdx)
 	}
 }
 

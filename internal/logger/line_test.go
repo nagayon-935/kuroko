@@ -7,6 +7,10 @@ import (
 	"unicode/utf8"
 )
 
+func (b *lineBuffer) text() []byte {
+	return renderLineInto(nil, b.cells[:b.visibleEnd()])
+}
+
 func TestLoggerBackspace(t *testing.T) {
 	tmp := t.TempDir()
 	l, err := New(tmp, []string{"ssh", "host"}, false)

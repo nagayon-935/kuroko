@@ -89,46 +89,26 @@ func (p *prompt) ssh(home string) ([]string, error) {
 		p.notice = fmt.Sprintf("Could not read all SSH hosts: %v", readErr)
 	}
 	defer func() { p.previews, p.notice = nil, "" }()
-	for {
-		p.clear()
-		host, err := p.selectItem("SSH host", hosts, true, true)
-		if err != nil {
-			return nil, err
-		}
-		for !sshconfig.ValidHost(host) {
-			fmt.Fprint(p.out, "Enter a host or user@host without spaces or a leading '-'.\r\n")
-			host, err = p.line("SSH host (Ctrl+B: back, Ctrl+C: cancel): ")
-			if err != nil {
-				break
-			}
-		}
-		if errors.Is(err, errBack) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		return []string{"ssh", host}, nil
+	host, err := p.selectValidated(
+		"SSH host",
+		hosts,
+		sshconfig.ValidHost,
+		"Enter a host or user@host without spaces or a leading '-'.\r\n",
+	)
+	if err != nil {
+		return nil, err
 	}
+	return []string{"ssh", host}, nil
 }
 
 func (p *prompt) screen(devices []string) ([]string, error) {
 	for {
-		p.clear()
-		device, err := p.selectItem("Serial device", devices, true, true)
-		if err != nil {
-			return nil, err
-		}
-		for !validDevice(device) {
-			fmt.Fprint(p.out, "Enter an absolute path to an existing character device.\r\n")
-			device, err = p.line("Serial device (Ctrl+B: back, Ctrl+C: cancel): ")
-			if err != nil {
-				break
-			}
-		}
-		if errors.Is(err, errBack) {
-			continue
-		}
+		device, err := p.selectValidated(
+			"Serial device",
+			devices,
+			validDevice,
+			"Enter an absolute path to an existing character device.\r\n",
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -142,6 +122,30 @@ func (p *prompt) screen(devices []string) ([]string, error) {
 			return nil, err
 		}
 		return []string{"screen", device, baud}, nil
+	}
+}
+
+func (p *prompt) selectValidated(title string, items []string, valid func(string) bool, invalidMsg string) (string, error) {
+	for {
+		p.clear()
+		val, err := p.selectItem(title, items, true, true)
+		if err != nil {
+			return "", err
+		}
+		for !valid(val) {
+			fmt.Fprint(p.out, invalidMsg)
+			val, err = p.line(title + " (Ctrl+B: back, Ctrl+C: cancel): ")
+			if err != nil {
+				break
+			}
+		}
+		if errors.Is(err, errBack) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return val, nil
 	}
 }
 
@@ -184,13 +188,94 @@ func (p *prompt) clear() {
 	fmt.Fprint(p.out, "\x1b[2J\x1b[H")
 }
 
+type escapeParser struct {
+	state    int
+	sequence string
+}
+
+func (e *escapeParser) active() bool {
+	return e.state != 0
+}
+
+func (e *escapeParser) start() {
+	e.state = 1
+	e.sequence = ""
+}
+
+// step advances the CSI/SS3 escape state machine by one byte.
+// When consumed is false, the byte after a bare ESC was not '[' or 'O' and
+// should be handled as a normal key press.
+func (e *escapeParser) step(key byte) (doneSeq string, consumed bool) {
+	if e.state == 1 {
+		if key == '[' || key == 'O' {
+			e.state = 2
+			return "", true
+		}
+		e.state = 0
+		return "", false
+	}
+	e.sequence += string(key)
+	if key < '@' || key > '~' {
+		if len(e.sequence) > 16 {
+			e.state = 0
+			e.sequence = ""
+			return "", true
+		}
+		return "", true
+	}
+	done := e.sequence
+	e.state = 0
+	e.sequence = ""
+	return done, true
+}
+
+// lineEditor accumulates 1-byte UTF-8 input while filtering CSI/SS3 escape
+// sequences, shared by the menu filter and the line prompt.
+type lineEditor struct {
+	buf []byte
+	esc escapeParser
+}
+
+func (e *lineEditor) text() string {
+	return string(e.buf)
+}
+
+func (e *lineEditor) ready() bool {
+	return !e.esc.active() && utf8.Valid(e.buf)
+}
+
+func (e *lineEditor) handleByte(key byte) (seq string, edited, handled bool) {
+	if e.esc.active() {
+		doneSeq, consumed := e.esc.step(key)
+		if consumed {
+			return doneSeq, false, true
+		}
+	}
+	switch key {
+	case tui.KeyEsc:
+		e.esc.start()
+		return "", false, true
+	case tui.KeyCtrlU:
+		e.buf = nil
+	case tui.KeyBackspace, tui.KeyDelete:
+		if len(e.buf) > 0 {
+			_, n := utf8.DecodeLastRune(e.buf)
+			e.buf = e.buf[:len(e.buf)-n]
+		}
+	default:
+		if key < 32 {
+			return "", false, false
+		}
+		e.buf = append(e.buf, key)
+	}
+	return "", true, true
+}
+
 type menuState struct {
 	selected      int
 	scroll        int
 	previewScroll int
-	query         string
-	escape        int
-	sequence      string
+	ed            lineEditor
 }
 
 func (m *menuState) applySequence(seq string, filteredCount, pageStep int) {
@@ -211,14 +296,13 @@ func (m *menuState) applySequence(seq string, filteredCount, pageStep int) {
 func (p *prompt) selectItem(title string, items []string, manual, back bool) (string, error) {
 	var st menuState
 	for {
-		filtered := filterItems(items, st.query)
+		filtered := filterItems(items, st.ed.text())
 		if st.selected >= len(filtered) {
 			st.selected = max(0, len(filtered)-1)
 		}
 		width, height := tui.Size()
-		st.scroll = tui.FollowSelection(st.selected, st.scroll, listBodyHeight(width, height))
-		if st.escape == 0 && utf8.ValidString(st.query) {
-			st.previewScroll = p.drawMenu(title, filtered, st.selected, st.scroll, st.previewScroll, width, height, st.query, manual, back)
+		if st.ed.ready() {
+			st.scroll, st.previewScroll = p.drawMenu(title, filtered, st.selected, st.scroll, st.previewScroll, width, height, st.ed.text(), manual, back)
 		}
 		key, err := p.readByte()
 		if err != nil {
@@ -227,16 +311,13 @@ func (p *prompt) selectItem(title string, items []string, manual, back bool) (st
 		if key == tui.KeyCtrlC || key == tui.KeyCtrlD {
 			return "", errCancelled
 		}
-		if st.escape != 0 {
-			var doneSeq string
-			var consumed bool
-			st.escape, st.sequence, doneSeq, consumed = stepEscape(st.escape, st.sequence, key)
-			if consumed {
-				if doneSeq != "" {
-					st.applySequence(doneSeq, len(filtered), max(1, height-5))
-				}
-				continue
+		if seq, edited, handled := st.ed.handleByte(key); handled {
+			if seq != "" {
+				st.applySequence(seq, len(filtered), max(1, height-5))
+			} else if edited {
+				st.selected, st.scroll, st.previewScroll = 0, 0, 0
 			}
+			continue
 		}
 		item, done, err := p.handleMenuKey(&st, title, filtered, key, manual, back)
 		if done || err != nil {
@@ -247,14 +328,10 @@ func (p *prompt) selectItem(title string, items []string, manual, back bool) (st
 
 func (p *prompt) handleMenuKey(st *menuState, title string, filtered []string, key byte, manual, back bool) (string, bool, error) {
 	switch key {
-	case tui.KeyEsc:
-		st.escape = 1
-		return "", false, nil
 	case tui.KeyCtrlB:
 		if back {
 			return "", true, errBack
 		}
-		return "", false, nil
 	case tui.KeyCtrlN:
 		if !manual {
 			return "", false, nil
@@ -269,42 +346,8 @@ func (p *prompt) handleMenuKey(st *menuState, title string, filtered []string, k
 		if len(filtered) > 0 {
 			return filtered[st.selected], true, nil
 		}
-		return "", false, nil
-	case tui.KeyCtrlU:
-		st.query = ""
-	case tui.KeyBackspace, tui.KeyDelete:
-		if len(st.query) > 0 {
-			_, n := utf8.DecodeLastRuneInString(st.query)
-			st.query = st.query[:len(st.query)-n]
-		}
-	default:
-		if key < 32 {
-			return "", false, nil
-		}
-		st.query += string([]byte{key})
 	}
-	st.selected, st.scroll, st.previewScroll = 0, 0, 0
 	return "", false, nil
-}
-
-// stepEscape advances the CSI/SS3 escape state machine by one byte.
-// When consumed is false, the byte after a bare ESC was not '[' or 'O' and
-// should be handled as a normal key press.
-func stepEscape(escape int, sequence string, key byte) (nextEscape int, nextSeq, doneSeq string, consumed bool) {
-	if escape == 1 {
-		if key == '[' || key == 'O' {
-			return 2, "", "", true
-		}
-		return 0, "", "", false
-	}
-	sequence += string(key)
-	if key < '@' || key > '~' {
-		if len(sequence) > 16 {
-			return 0, "", "", true
-		}
-		return 2, sequence, "", true
-	}
-	return 0, "", sequence, true
 }
 
 func filterItems(items []string, query string) []string {
@@ -319,13 +362,12 @@ func filterItems(items []string, query string) []string {
 }
 
 func fuzzyMatch(item, lowerQuery string) bool {
-	rest := []rune(strings.ToLower(item))
-	for _, r := range lowerQuery {
+	for _, q := range lowerQuery {
 		found := false
-		for len(rest) > 0 {
-			c := rest[0]
-			rest = rest[1:]
-			if c == r {
+		for len(item) > 0 {
+			r, size := utf8.DecodeRuneInString(item)
+			item = item[size:]
+			if unicode.ToLower(r) == q {
 				found = true
 				break
 			}
@@ -349,12 +391,10 @@ func (p *prompt) readByte() (byte, error) {
 }
 
 func (p *prompt) line(label string) (string, error) {
-	var value []byte
-	escape := 0
-	sequence := ""
+	var ed lineEditor
 	for {
-		if escape == 0 && utf8.Valid(value) {
-			fmt.Fprintf(p.out, "\r\x1b[2K%s%s", label, tui.Plain(string(value)))
+		if ed.ready() {
+			fmt.Fprintf(p.out, "\r\x1b[2K%s%s", label, tui.Plain(ed.text()))
 		}
 		key, err := p.readByte()
 		if err != nil {
@@ -363,32 +403,15 @@ func (p *prompt) line(label string) (string, error) {
 		if key == tui.KeyCtrlC || key == tui.KeyCtrlD {
 			return "", errCancelled
 		}
-		if escape != 0 {
-			var consumed bool
-			escape, sequence, _, consumed = stepEscape(escape, sequence, key)
-			if consumed {
-				continue
-			}
+		if _, _, handled := ed.handleByte(key); handled {
+			continue
 		}
 		switch key {
-		case tui.KeyEsc:
-			escape = 1
 		case tui.KeyCtrlB:
 			return "", errBack
 		case tui.KeyCR, tui.KeyLF:
 			fmt.Fprint(p.out, "\r\n")
-			return strings.TrimSpace(string(value)), nil
-		case tui.KeyBackspace, tui.KeyDelete:
-			if len(value) > 0 {
-				_, n := utf8.DecodeLastRune(value)
-				value = value[:len(value)-n]
-			}
-		case tui.KeyCtrlU:
-			value = nil
-		default:
-			if key >= 32 {
-				value = append(value, key)
-			}
+			return strings.TrimSpace(ed.text()), nil
 		}
 	}
 }

@@ -1,7 +1,9 @@
 package migration
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,7 +27,7 @@ func planMigration(paths config.Paths, source string, configTransfer *transfer) 
 	if paths.LegacyLogDirectory != source {
 		if _, err := os.Lstat(paths.LegacyLogDirectory); err == nil {
 			plan.sources = append(plan.sources, paths.LegacyLogDirectory)
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return plan, err
 		}
 	}
@@ -54,7 +56,7 @@ func planRawCompanions(logs []transfer, reserved map[string][32]byte) ([]transfe
 	for _, log := range logs {
 		raw := log.source + ".raw"
 		data, err := fingerprint(raw)
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
@@ -74,7 +76,7 @@ func planRawCompanions(logs []transfer, reserved map[string][32]byte) ([]transfe
 
 func planLogs(source, app string, reserved map[string][32]byte) ([]transfer, error) {
 	info, err := os.Lstat(source)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
@@ -138,7 +140,7 @@ func freeDestination(path string, want [32]byte, reserved map[string][32]byte) (
 			continue
 		}
 		data, err := fingerprint(candidate)
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return candidate, nil
 		}
 		if err != nil {

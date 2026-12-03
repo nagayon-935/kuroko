@@ -88,6 +88,19 @@ var nwPromptCorpus = []string{
 	strings.Repeat("a-", 3000) + "x",
 }
 
+// matchNWPrompt returns the same 10-element submatch index slice as
+// nwPromptRe.FindSubmatchIndex (unmatched optional groups are -1), or nil.
+func matchNWPrompt(line []byte) []int {
+	m, ok := scanNWPrompt(line)
+	if !ok {
+		return nil
+	}
+	if m.modeStart < 0 {
+		return []int{0, m.end, 0, m.hostEnd, -1, -1, -1, -1, m.indIdx, m.end}
+	}
+	return []int{0, m.end, 0, m.hostEnd, m.hostEnd, m.modeEnd + 1, m.modeStart, m.modeEnd, m.indIdx, m.end}
+}
+
 func TestMatchNWPromptMatchesRegex(t *testing.T) {
 	for _, s := range nwPromptCorpus {
 		line := []byte(s)
@@ -102,6 +115,26 @@ func TestMatchNWPromptMatchesRegex(t *testing.T) {
 func TestSplitPromptInfoMatchesLegacy(t *testing.T) {
 	for _, s := range nwPromptCorpus {
 		assertSameSplit(t, []byte(s))
+	}
+}
+
+func TestSplitAnyPromptZeroAllocsAndParity(t *testing.T) {
+	for _, s := range nwPromptCorpus {
+		line := []byte(s)
+		gp, gc, gok := SplitAnyPrompt(line)
+		wp, wc, wi := legacySplitPromptInfo(line)
+		wok := wi.Kind != KindNone
+		if gok != wok || !bytes.Equal(gp, wp) || !bytes.Equal(gc, wc) {
+			t.Fatalf("SplitAnyPrompt(%q) = (%q, %q, %v), want (%q, %q, %v)", s, gp, gc, gok, wp, wc, wok)
+		}
+	}
+	for _, s := range []string{"user@host:~$ ls -la", "Router(config-if)#no shut", "plain output line"} {
+		line := []byte(s)
+		if allocs := testing.AllocsPerRun(100, func() {
+			_, _, _ = SplitAnyPrompt(line)
+		}); allocs != 0 {
+			t.Errorf("SplitAnyPrompt(%q) allocated %v times, want 0", s, allocs)
+		}
 	}
 }
 

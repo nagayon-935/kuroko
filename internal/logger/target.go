@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os/exec"
@@ -96,12 +97,19 @@ func generateFilename(args []string) string {
 	// Use the typed host (address without user@) as the filename component so
 	// SSH aliases like "edgeSW03" are preserved instead of being replaced by
 	// the resolved IP from ssh -G.
-	_, host := splitUserHost(TargetAddress(args))
+	host := StripUser(TargetAddress(args))
 
 	if host != "" && host != cmd {
 		return fmt.Sprintf("%s_%s_%s.log", ts, sanitize(cmd), sanitize(host))
 	}
 	return fmt.Sprintf("%s_%s.log", ts, sanitize(cmd))
+}
+
+// StripUser returns the host part of a "user@host" target, or target
+// unchanged when there is no "@" separator.
+func StripUser(target string) string {
+	_, host := splitUserHost(target)
+	return host
 }
 
 // splitUserHost splits "user@host" into "user@" (with the separator, so
@@ -115,17 +123,6 @@ func splitUserHost(target string) (user, host string) {
 }
 
 const sshResolveTimeout = 2 * time.Second
-
-// resolveSSHHostname runs "ssh -G <opts> -- <host>" to resolve an alias
-// using the supplied connection options. Returns the original target if
-// resolution fails or if the hostname is already the canonical name.
-func resolveSSHHostname(target string, opts []string) string {
-	user, host := splitUserHost(target)
-	if _, resolved, ok := lookupSSHConfig(host, opts); ok && resolved != host {
-		return user + resolved
-	}
-	return target
-}
 
 // lookupSSHConfig runs "ssh -G <opts> -- <host>" and returns the effective
 // login user and HostName. ok is false when host is not a valid host name or
@@ -145,20 +142,21 @@ func lookupSSHConfig(host string, opts []string) (user, hostname string, ok bool
 		return "", "", false
 	}
 
-	for _, line := range strings.Split(string(out), "\n") {
-		key, value, found := strings.Cut(strings.TrimSpace(line), " ")
+	space := []byte(" ")
+	for line := range bytes.Lines(out) {
+		key, value, found := bytes.Cut(bytes.TrimSpace(line), space)
 		if !found {
 			continue
 		}
-		value = strings.TrimSpace(value)
-		switch strings.ToLower(key) {
-		case "hostname":
-			if hostname == "" && sshconfig.ValidHost(value) {
-				hostname = value
+		val := string(bytes.TrimSpace(value))
+		switch {
+		case bytes.EqualFold(key, []byte("hostname")):
+			if hostname == "" && sshconfig.ValidHost(val) {
+				hostname = val
 			}
-		case "user":
-			if user == "" && validLoginUser(value) {
-				user = value
+		case bytes.EqualFold(key, []byte("user")):
+			if user == "" && validLoginUser(val) {
+				user = val
 			}
 		}
 	}
@@ -251,8 +249,7 @@ func extractSSHTarget(args []string) string {
 func extractScreenTarget(args []string) string {
 	for _, arg := range args {
 		if !strings.HasPrefix(arg, "-") {
-			parts := strings.Split(arg, "/")
-			return parts[len(parts)-1]
+			return arg[strings.LastIndexByte(arg, '/')+1:]
 		}
 	}
 	return ""

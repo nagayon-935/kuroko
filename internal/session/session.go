@@ -115,24 +115,7 @@ func (s *Session) finishLog(exitCode int) {
 		}
 	}
 
-	logPath := s.log.Path
-	if closeErr == nil && s.cfg.Storage.CompressOnClose {
-		shouldCompress := true
-		if s.cfg.Storage.CompressThresholdMB > 0 {
-			if info, err := os.Stat(s.log.Path); err == nil {
-				sizeMB := info.Size() / (1024 * 1024)
-				shouldCompress = sizeMB >= int64(s.cfg.Storage.CompressThresholdMB)
-			}
-		}
-
-		if shouldCompress {
-			if compressedPath, cerr := logstore.CompressFile(s.log.Path); cerr == nil {
-				logPath = compressedPath
-			} else {
-				console.Warnf("compression error: %v", cerr)
-			}
-		}
-	}
+	logPath := s.maybeCompressLog(closeErr)
 
 	if nerr := s.notifier.NotifyEnd(s.notifyInfo(), logPath, exitCode, duration); nerr != nil {
 		console.Warnf("notify error: %v", nerr)
@@ -146,6 +129,26 @@ func (s *Session) finishLog(exitCode int) {
 	writeCompletion(os.Stderr, logPath, exitCode, duration, closeErr, s.logFailed.Load())
 }
 
+func (s *Session) maybeCompressLog(closeErr error) string {
+	if closeErr != nil || s.logFailed.Load() || !s.cfg.Storage.CompressOnClose {
+		return s.log.Path
+	}
+	if s.cfg.Storage.CompressThresholdMB > 0 {
+		if info, err := os.Stat(s.log.Path); err == nil {
+			sizeMB := info.Size() / (1024 * 1024)
+			if sizeMB < int64(s.cfg.Storage.CompressThresholdMB) {
+				return s.log.Path
+			}
+		}
+	}
+	compressedPath, err := logstore.CompressFile(s.log.Path)
+	if err != nil {
+		console.Warnf("compression error: %v", err)
+		return s.log.Path
+	}
+	return compressedPath
+}
+
 func (s *Session) logWriter() *failOpenWriter {
 	w := newFailOpenWriter(s.log)
 	w.onFailure = func() { s.logFailed.Store(true) }
@@ -153,18 +156,19 @@ func (s *Session) logWriter() *failOpenWriter {
 }
 
 func (s *Session) runWithPTY() (int, error) {
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	stdinFd := int(os.Stdin.Fd())
+	if !term.IsTerminal(stdinFd) {
 		return s.runPlain()
 	}
 
 	// Set raw mode before starting the child so a MakeRaw failure never
 	// leaks a running process and the terminal is ready as soon as the PTY
 	// opens.
-	oldState, err := term.MakeRaw(int(os.Stdin.Fd()))
+	oldState, err := term.MakeRaw(stdinFd)
 	if err != nil {
 		return 1, fmt.Errorf("raw mode: %w", err)
 	}
-	defer term.Restore(int(os.Stdin.Fd()), oldState)
+	defer term.Restore(stdinFd, oldState)
 
 	cmd := exec.Command(s.args[0], s.args[1:]...)
 
