@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nagayon-935/kuroko/internal/config"
+	"github.com/nagayon-935/kuroko/internal/notifier"
 )
 
 func TestWaitResultNilError(t *testing.T) {
@@ -28,9 +29,9 @@ type fileCheckingNotifier struct {
 	err      error
 }
 
-func (n *fileCheckingNotifier) NotifyStart([]string) error { return nil }
+func (n *fileCheckingNotifier) NotifyStart(notifier.SessionInfo) error { return nil }
 
-func (n *fileCheckingNotifier) NotifyEnd(path string, args []string, code int, duration time.Duration) error {
+func (n *fileCheckingNotifier) NotifyEnd(info notifier.SessionInfo, path string, code int, duration time.Duration) error {
 	n.endCalls++
 	n.path = path
 	_, n.err = os.Stat(path)

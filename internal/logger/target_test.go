@@ -271,3 +271,58 @@ func TestGeneratedFilenamesAreSessionLogNames(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveTargetUsesSSHConfig(t *testing.T) {
+	// Arrange: a fake ssh that answers -G like ssh_config would.
+	dir := t.TempDir()
+	const script = `#!/bin/sh
+last=""; luser=""
+while [ "$#" -gt 0 ]; do
+	case "$1" in -l) luser="$2"; shift ;; esac
+	last="$1"; shift
+done
+case "$last" in
+	edge) echo 'user cfguser'; echo 'hostname 10.0.0.1' ;;
+	bad) echo 'user <b>x</b>'; echo 'hostname bad' ;;
+	fail) exit 1 ;;
+	*) echo "user ${luser:-local}"; echo "hostname $last" ;;
+esac
+[ -n "$luser" ] && [ "$last" = edge ] && echo "user $luser"
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	tests := []struct {
+		name string
+		args []string
+		want Target
+	}{
+		{"alias resolved", []string{"ssh", "edge"},
+			Target{Typed: "edge", Alias: "edge", User: "cfguser", Hostname: "10.0.0.1"}},
+		{"typed user wins", []string{"ssh", "admin@edge"},
+			Target{Typed: "admin@edge", Alias: "edge", User: "admin", Hostname: "10.0.0.1"}},
+		{"not an alias", []string{"ssh", "10.9.9.9"},
+			Target{Typed: "10.9.9.9", Alias: "10.9.9.9", User: "local", Hostname: "10.9.9.9"}},
+		{"unsafe user dropped", []string{"ssh", "bad"},
+			Target{Typed: "bad", Alias: "bad", Hostname: "bad"}},
+		{"lookup fails", []string{"ssh", "fail"},
+			Target{Typed: "fail", Alias: "fail", Hostname: "fail"}},
+		{"screen has no hostname", []string{"screen", "/dev/ttyUSB0", "9600"},
+			Target{Typed: "ttyUSB0", Alias: "ttyUSB0"}},
+		{"empty", nil, Target{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Act
+			got := ResolveTarget(tt.args)
+
+			// Assert
+			if got != tt.want {
+				t.Errorf("ResolveTarget(%q) = %+v, want %+v", tt.args, got, tt.want)
+			}
+		})
+	}
+}

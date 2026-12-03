@@ -28,8 +28,8 @@ func TestWebhookErrorsDoNotRevealTheURL(t *testing.T) {
 			t.Run(tt.name+"/"+kind, func(t *testing.T) {
 				n := New(Config{Type: kind, WebhookURL: tt.url, IncludeArgs: true, IncludeLog: true})
 
-				startErr := n.NotifyStart([]string{"ssh", "host"})
-				endErr := n.NotifyEnd(logPath, []string{"ssh", "host"}, 0, time.Second)
+				startErr := n.NotifyStart(SessionInfo{Args: []string{"ssh", "host"}})
+				endErr := n.NotifyEnd(SessionInfo{Args: []string{"ssh", "host"}}, logPath, 0, time.Second)
 
 				for _, err := range []error{startErr, endErr} {
 					if err == nil {

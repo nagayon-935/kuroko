@@ -14,6 +14,7 @@ import (
 
 	"github.com/nagayon-935/kuroko/internal/config"
 	"github.com/nagayon-935/kuroko/internal/logstore"
+	"github.com/nagayon-935/kuroko/internal/notifier"
 )
 
 // TestHelperProcessPlainSession is not a real test; it is the subprocess
@@ -114,13 +115,13 @@ type slowStartNotifier struct {
 	ended   bool
 }
 
-func (n *slowStartNotifier) NotifyStart([]string) error {
+func (n *slowStartNotifier) NotifyStart(notifier.SessionInfo) error {
 	close(n.started)
 	<-n.release
 	return n.err
 }
 
-func (n *slowStartNotifier) NotifyEnd(string, []string, int, time.Duration) error {
+func (n *slowStartNotifier) NotifyEnd(notifier.SessionInfo, string, int, time.Duration) error {
 	n.ended = true
 	return nil
 }

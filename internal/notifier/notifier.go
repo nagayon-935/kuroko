@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,9 +22,9 @@ import (
 // Notifier sends session events to external services.
 type Notifier interface {
 	// NotifyStart is called immediately when a session begins.
-	NotifyStart(args []string) error
+	NotifyStart(info SessionInfo) error
 	// NotifyEnd is called after the session exits, with the completed log file.
-	NotifyEnd(logPath string, args []string, exitCode int, duration time.Duration) error
+	NotifyEnd(info SessionInfo, logPath string, exitCode int, duration time.Duration) error
 }
 
 type Config struct {
@@ -48,27 +49,29 @@ func New(cfg Config) Notifier {
 
 type noopNotifier struct{}
 
-func (n *noopNotifier) NotifyStart([]string) error                           { return nil }
-func (n *noopNotifier) NotifyEnd(string, []string, int, time.Duration) error { return nil }
+func (n *noopNotifier) NotifyStart(SessionInfo) error                           { return nil }
+func (n *noopNotifier) NotifyEnd(SessionInfo, string, int, time.Duration) error { return nil }
 
 // --- Discord ---
 
 type discordNotifier struct{ Config }
 
-func (d *discordNotifier) NotifyStart(args []string) error {
+func (d *discordNotifier) NotifyStart(info SessionInfo) error {
+	fields := []any{
+		map[string]any{"name": "Command", "value": fmt.Sprintf("`%s`", d.command(info.Args)), "inline": false},
+	}
+	fields = append(fields, discordFields(d.details(info))...)
 	embed := map[string]any{
 		"title":       "kuroko — session started",
 		"color":       0x3498db, // blue
 		"description": "🔌 Connected",
-		"fields": []any{
-			map[string]any{"name": "Command", "value": fmt.Sprintf("`%s`", d.command(args)), "inline": false},
-		},
-		"timestamp": time.Now().UTC().Format(time.RFC3339),
+		"fields":      fields,
+		"timestamp":   time.Now().UTC().Format(time.RFC3339),
 	}
 	return d.postEmbed(embed)
 }
 
-func (d *discordNotifier) NotifyEnd(logPath string, args []string, exitCode int, duration time.Duration) error {
+func (d *discordNotifier) NotifyEnd(info SessionInfo, logPath string, exitCode int, duration time.Duration) error {
 	color := 0x2ecc71 // green = success
 	status := "✅ Success (exit 0)"
 	if exitCode != 0 {
@@ -80,11 +83,14 @@ func (d *discordNotifier) NotifyEnd(logPath string, args []string, exitCode int,
 		"title":       "kuroko — session ended",
 		"color":       color,
 		"description": status,
-		"fields": []any{
-			map[string]any{"name": "Command", "value": fmt.Sprintf("`%s`", d.command(args)), "inline": true},
-			map[string]any{"name": "Duration", "value": formatDuration(duration), "inline": true},
-			map[string]any{"name": "Log file", "value": filepath.Base(logPath), "inline": false},
-		},
+		"fields": slices.Concat(
+			[]any{
+				map[string]any{"name": "Command", "value": fmt.Sprintf("`%s`", d.command(info.Args)), "inline": true},
+				map[string]any{"name": "Duration", "value": formatDuration(duration), "inline": true},
+			},
+			discordFields(d.details(info)),
+			[]any{map[string]any{"name": "Log file", "value": filepath.Base(logPath), "inline": false}},
+		),
 		"timestamp": time.Now().UTC().Format(time.RFC3339),
 	}
 
@@ -142,19 +148,24 @@ func (d *discordNotifier) postEmbed(embed map[string]any) error {
 
 type slackNotifier struct{ Config }
 
-func (s *slackNotifier) NotifyStart(args []string) error {
-	return postJSON(s.WebhookURL, map[string]string{
-		"text": fmt.Sprintf("🔌 *kuroko* session started: `%s`", s.command(args)),
-	})
+func (s *slackNotifier) NotifyStart(info SessionInfo) error {
+	text := fmt.Sprintf("🔌 *kuroko* session started: `%s`", s.command(info.Args))
+	if line := slackLine(s.details(info)); line != "" {
+		text += "\n" + line
+	}
+	return postJSON(s.WebhookURL, map[string]string{"text": text})
 }
 
-func (s *slackNotifier) NotifyEnd(logPath string, args []string, exitCode int, duration time.Duration) error {
+func (s *slackNotifier) NotifyEnd(info SessionInfo, logPath string, exitCode int, duration time.Duration) error {
 	icon := "✅"
 	if exitCode != 0 {
 		icon = "❌"
 	}
 	text := fmt.Sprintf("%s *kuroko* `%s` ended (exit %d, %s) — %s",
-		icon, s.command(args), exitCode, formatDuration(duration), filepath.Base(logPath))
+		icon, s.command(info.Args), exitCode, formatDuration(duration), filepath.Base(logPath))
+	if line := slackLine(s.details(info)); line != "" {
+		text += "\n" + line
+	}
 	if s.IncludeLog {
 		logContent, err := readLogForSending(logPath, slackExcerptBytes)
 		if err != nil {

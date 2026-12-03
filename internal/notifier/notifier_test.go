@@ -36,10 +36,10 @@ func TestNew(t *testing.T) {
 
 func TestNoopNotifier(t *testing.T) {
 	n := New(Config{})
-	if err := n.NotifyStart([]string{"cmd"}); err != nil {
+	if err := n.NotifyStart(SessionInfo{Args: []string{"cmd"}}); err != nil {
 		t.Errorf("NotifyStart() = %v; want nil", err)
 	}
-	if err := n.NotifyEnd("/path", []string{"cmd"}, 0, time.Second); err != nil {
+	if err := n.NotifyEnd(SessionInfo{Args: []string{"cmd"}}, "/path", 0, time.Second); err != nil {
 		t.Errorf("NotifyEnd() = %v; want nil", err)
 	}
 }
@@ -133,7 +133,7 @@ func TestDiscordNotifyStart(t *testing.T) {
 	defer srv.Close()
 
 	d := New(Config{Type: "discord", WebhookURL: srv.URL, IncludeArgs: true, IncludeLog: true})
-	if err := d.NotifyStart([]string{"ssh", "host"}); err != nil {
+	if err := d.NotifyStart(SessionInfo{Args: []string{"ssh", "host"}}); err != nil {
 		t.Fatalf("NotifyStart() = %v; want nil", err)
 	}
 	if !strings.Contains(string(capturedBody), "session started") {
@@ -155,18 +155,18 @@ func TestDiscordNotifyEnd(t *testing.T) {
 
 	d := New(Config{Type: "discord", WebhookURL: srv.URL, IncludeArgs: true, IncludeLog: true})
 	// success exit
-	if err := d.NotifyEnd(logPath, []string{"ssh", "host"}, 0, 30*time.Second); err != nil {
+	if err := d.NotifyEnd(SessionInfo{Args: []string{"ssh", "host"}}, logPath, 0, 30*time.Second); err != nil {
 		t.Fatalf("NotifyEnd(exit=0) = %v; want nil", err)
 	}
 	// non-zero exit (different color/status path)
-	if err := d.NotifyEnd(logPath, []string{"ssh", "host"}, 1, time.Minute); err != nil {
+	if err := d.NotifyEnd(SessionInfo{Args: []string{"ssh", "host"}}, logPath, 1, time.Minute); err != nil {
 		t.Fatalf("NotifyEnd(exit=1) = %v; want nil", err)
 	}
 }
 
 func TestDiscordNotifyEndFileError(t *testing.T) {
 	d := New(Config{Type: "discord", WebhookURL: "http://example.com", IncludeArgs: true, IncludeLog: true})
-	err := d.NotifyEnd("/nonexistent/path/file.log", []string{"cmd"}, 0, time.Second)
+	err := d.NotifyEnd(SessionInfo{Args: []string{"cmd"}}, "/nonexistent/path/file.log", 0, time.Second)
 	if err == nil {
 		t.Error("expected error for missing log file, got nil")
 	}
@@ -181,7 +181,7 @@ func TestSlackNotifyStart(t *testing.T) {
 	defer srv.Close()
 
 	s := New(Config{Type: "slack", WebhookURL: srv.URL, IncludeArgs: true, IncludeLog: true})
-	if err := s.NotifyStart([]string{"ssh", "host"}); err != nil {
+	if err := s.NotifyStart(SessionInfo{Args: []string{"ssh", "host"}}); err != nil {
 		t.Fatalf("NotifyStart() = %v; want nil", err)
 	}
 	if !strings.Contains(string(capturedBody), "session started") {
@@ -202,17 +202,17 @@ func TestSlackNotifyEnd(t *testing.T) {
 	defer srv.Close()
 
 	s := New(Config{Type: "slack", WebhookURL: srv.URL, IncludeArgs: true, IncludeLog: true})
-	if err := s.NotifyEnd(logPath, []string{"ssh", "host"}, 0, 10*time.Second); err != nil {
+	if err := s.NotifyEnd(SessionInfo{Args: []string{"ssh", "host"}}, logPath, 0, 10*time.Second); err != nil {
 		t.Fatalf("NotifyEnd(exit=0) = %v; want nil", err)
 	}
-	if err := s.NotifyEnd(logPath, []string{"cmd"}, 1, time.Minute); err != nil {
+	if err := s.NotifyEnd(SessionInfo{Args: []string{"cmd"}}, logPath, 1, time.Minute); err != nil {
 		t.Fatalf("NotifyEnd(exit=1) = %v; want nil", err)
 	}
 }
 
 func TestSlackNotifyEndFileError(t *testing.T) {
 	s := New(Config{Type: "slack", WebhookURL: "http://example.com", IncludeArgs: true, IncludeLog: true})
-	err := s.NotifyEnd("/nonexistent/path/file.log", []string{"cmd"}, 0, time.Second)
+	err := s.NotifyEnd(SessionInfo{Args: []string{"cmd"}}, "/nonexistent/path/file.log", 0, time.Second)
 	if err == nil {
 		t.Error("expected error for missing log file, got nil")
 	}
@@ -263,7 +263,7 @@ func TestDiscordNotifyEndSendsRedactedTextOfCompressedLog(t *testing.T) {
 	defer srv.Close()
 
 	d := New(Config{Type: "discord", WebhookURL: srv.URL, IncludeArgs: true, IncludeLog: true})
-	if err := d.NotifyEnd(logPath, []string{"env", "AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP", "ssh", "host"}, 0, time.Second); err != nil {
+	if err := d.NotifyEnd(SessionInfo{Args: []string{"env", "AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP", "ssh", "host"}}, logPath, 0, time.Second); err != nil {
 		t.Fatalf("NotifyEnd() = %v", err)
 	}
 	if filename != "session.log" {
@@ -289,7 +289,7 @@ func TestSlackNotifyEndSendsRedactedTextOfCompressedLog(t *testing.T) {
 	defer srv.Close()
 
 	s := New(Config{Type: "slack", WebhookURL: srv.URL, IncludeArgs: true, IncludeLog: true})
-	if err := s.NotifyEnd(logPath, []string{"env", "AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP", "ssh", "host"}, 0, time.Second); err != nil {
+	if err := s.NotifyEnd(SessionInfo{Args: []string{"env", "AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP", "ssh", "host"}}, logPath, 0, time.Second); err != nil {
 		t.Fatalf("NotifyEnd() = %v", err)
 	}
 	if !strings.Contains(payload.Text, "# kuroko session log") {
@@ -312,7 +312,7 @@ func TestNotifyStartRedactsCommand(t *testing.T) {
 	defer srv.Close()
 
 	for _, n := range []Notifier{New(Config{Type: "discord", WebhookURL: srv.URL, IncludeArgs: true, IncludeLog: true}), New(Config{Type: "slack", WebhookURL: srv.URL, IncludeArgs: true, IncludeLog: true})} {
-		if err := n.NotifyStart([]string{"curl", "-H", "Authorization: Bearer s3cr3t-token", "https://api"}); err != nil {
+		if err := n.NotifyStart(SessionInfo{Args: []string{"curl", "-H", "Authorization: Bearer s3cr3t-token", "https://api"}}); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(string(body), "s3cr3t-token") {
@@ -355,10 +355,10 @@ func TestNotificationOptions(t *testing.T) {
 				defer srv.Close()
 				n := New(Config{Type: kind, WebhookURL: srv.URL, IncludeArgs: tt.args, IncludeLog: tt.log})
 
-				if err := n.NotifyStart(args); err != nil {
+				if err := n.NotifyStart(SessionInfo{Args: args}); err != nil {
 					t.Fatal(err)
 				}
-				if err := n.NotifyEnd(path, args, 7, 13*time.Second); err != nil {
+				if err := n.NotifyEnd(SessionInfo{Args: args}, path, 7, 13*time.Second); err != nil {
 					t.Fatal(err)
 				}
 

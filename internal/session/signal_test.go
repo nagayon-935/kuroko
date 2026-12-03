@@ -170,12 +170,12 @@ type spyNotifier struct {
 	lastCommand string
 }
 
-func (s *spyNotifier) NotifyStart([]string) error { return nil }
+func (s *spyNotifier) NotifyStart(notifier.SessionInfo) error { return nil }
 
-func (s *spyNotifier) NotifyEnd(logPath string, args []string, exitCode int, duration time.Duration) error {
+func (s *spyNotifier) NotifyEnd(info notifier.SessionInfo, logPath string, exitCode int, duration time.Duration) error {
 	s.endCalls++
 	s.lastCode = exitCode
-	s.lastCommand = strings.Join(args, " ")
+	s.lastCommand = strings.Join(info.Args, " ")
 	return nil
 }
 
