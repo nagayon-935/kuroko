@@ -120,7 +120,24 @@ func (t *terminal) feed(data []byte) error {
 			t.line.put(r)
 		}
 	}
-	return nil
+	return t.flushAtPrompt()
+}
+
+// flushAtPrompt writes out the pending rows once the prompt is back on the
+// current row with nothing typed after it: the previous command's output is
+// complete (e.g. the last page of a paged "show run"), so it is put on disk
+// without waiting for the next command. It is skipped while a redraw is in
+// progress, and is cheap when nothing is pending.
+func (t *terminal) flushAtPrompt() error {
+	if len(t.rows.rows) == 0 || t.rows.cursor != len(t.rows.rows) || t.line.col == 0 {
+		return nil
+	}
+	raw := t.line.textInto(t.lineScratch[:0])
+	t.lineScratch = raw
+	if !t.prompts.isBarePrompt(raw) {
+		return nil
+	}
+	return t.rows.flushAbove()
 }
 
 // commitLine records the current row in the row window, tagged with a
@@ -134,6 +151,10 @@ func (t *terminal) commitLine() error {
 	if hasCommand {
 		meta = logstore.AppendCommandMeta(t.metaScratch[:0], time.Now())
 		t.metaScratch = meta
+		// A new command began, so the previous one's output is final.
+		if err := t.rows.flushAbove(); err != nil {
+			return err
+		}
 	}
 
 	if t.redactor != nil {
