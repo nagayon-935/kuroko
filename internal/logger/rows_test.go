@@ -173,3 +173,177 @@ func TestLoggerCursorUpRedrawCollapsed(t *testing.T) {
 		t.Errorf("expected final settled separator line %q in log:\n%s", wantLine, content)
 	}
 }
+
+// TestLoggerCommandLineWritesPreviousOutput: once a new command line is
+// entered, the previous command and its output are on disk before Close, so
+// an in-progress session can be exported up to the previous command.
+func TestLoggerCommandLineWritesPreviousOutput(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		chunks  []string
+		want    []string // must be in the file before Close
+		pending []string // must not yet be in the file (still redrawable)
+	}{
+		{
+			name: "network device prompt",
+			args: []string{"ssh", "sw1"},
+			chunks: []string{
+				"SW1#show version\r\n", "Cisco IOS XE\r\n", "uptime 3 days\r\n",
+				"SW1#show clock\r\n", "12:00:00 JST\r\n",
+			},
+			want:    []string{"SW1#show version", "Cisco IOS XE", "uptime 3 days"},
+			pending: []string{"SW1#show clock", "12:00:00 JST"},
+		},
+		{
+			name: "cisco pager last page",
+			args: []string{"ssh", "sw1"},
+			chunks: []string{
+				"SW1#show running-config\r\n", "hostname SW1\r\n",
+				" --More-- ", "\b\b\b\b\b\b\b\b\b\b          \b\b\b\b\b\b\b\b\b\b",
+				"interface Gi1/0/1\r\n", "end\r\n", "\r\n",
+				"SW1#show clock\r\n",
+			},
+			want:    []string{"SW1#show running-config", "hostname SW1", "interface Gi1/0/1", "end"},
+			pending: []string{"SW1#show clock", "--More--"},
+		},
+		{
+			name: "shell prompt",
+			args: []string{"bash"},
+			chunks: []string{
+				"user@host:~$ ls\r\n", "a.txt\r\n",
+				"user@host:~$ pwd\r\n", "/home/user\r\n",
+			},
+			want:    []string{"user@host:~$ ls", "a.txt"},
+			pending: []string{"user@host:~$ pwd", "/home/user"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			l, err := New(t.TempDir(), tt.args, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close(0)
+			l.SetScreenRows(50)
+
+			// Act
+			for _, c := range tt.chunks {
+				if _, err := l.Write([]byte(c)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Assert
+			data, err := os.ReadFile(l.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range tt.want {
+				if !bytes.Contains(data, []byte(w+"\n")) {
+					t.Errorf("%q not on disk before Close:\n%s", w, data)
+				}
+			}
+			for _, p := range tt.pending {
+				if bytes.Contains(data, []byte(p)) {
+					t.Errorf("%q written early; it should stay redrawable:\n%s", p, data)
+				}
+			}
+		})
+	}
+}
+
+// TestLoggerCommandLineDuringRedrawKeepsRows: a prompt-like row committed
+// while the cursor is inside a redraw region must not write out the region.
+func TestLoggerCommandLineDuringRedrawKeepsRows(t *testing.T) {
+	// Arrange
+	l, err := New(t.TempDir(), []string{"bash"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close(0)
+
+	// Act: 3-row frame, cursor up 2, prompt-like row overwrites row 2.
+	l.Write([]byte("frame-1\nframe-2\nframe-3\n\x1b[2Auser@host:~$ ls\n"))
+
+	// Assert
+	data, err := os.ReadFile(l.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("frame-")) {
+		t.Errorf("redraw region written while cursor was inside it:\n%s", data)
+	}
+}
+
+// TestLoggerIdlePromptWritesFinishedOutput: when a command's output ends and
+// the prompt comes back (no Enter yet), the finished output is on disk, so a
+// paged "show run" can be exported as soon as its last page is shown.
+func TestLoggerIdlePromptWritesFinishedOutput(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		chunks  []string
+		want    []string
+		pending []string
+	}{
+		{
+			name: "cisco pager then bare prompt",
+			args: []string{"ssh", "sw1"},
+			chunks: []string{
+				"SW1#show running-config\r\n", "hostname SW1\r\n",
+				" --More-- ", "\b\b\b\b\b\b\b\b\b\b          \b\b\b\b\b\b\b\b\b\b",
+				"interface Gi1/0/1\r\n", "end\r\n", "\r\n", "SW1#",
+			},
+			want:    []string{"SW1#show running-config", "hostname SW1", "interface Gi1/0/1", "end"},
+			pending: []string{"--More--"},
+		},
+		{
+			name:   "shell prompt returns",
+			args:   []string{"bash"},
+			chunks: []string{"user@host:~$ ls\r\n", "a.txt\r\n", "user@host:~$ "},
+			want:   []string{"user@host:~$ ls", "a.txt"},
+		},
+		{
+			name:    "output line is not a prompt",
+			args:    []string{"ssh", "sw1"},
+			chunks:  []string{"SW1#show clock\r\n", "12:00:00 JST\r\n", "partial out"},
+			pending: []string{"SW1#show clock", "12:00:00 JST"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			l, err := New(t.TempDir(), tt.args, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close(0)
+			l.SetScreenRows(50)
+
+			// Act
+			for _, c := range tt.chunks {
+				if _, err := l.Write([]byte(c)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Assert
+			data, err := os.ReadFile(l.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range tt.want {
+				if !bytes.Contains(data, []byte(w+"\n")) {
+					t.Errorf("%q not on disk before Close:\n%s", w, data)
+				}
+			}
+			for _, p := range tt.pending {
+				if bytes.Contains(data, []byte(p)) {
+					t.Errorf("%q written early:\n%s", p, data)
+				}
+			}
+		})
+	}
+}

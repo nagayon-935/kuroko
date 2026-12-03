@@ -200,6 +200,24 @@ func (p *promptTracker) classify(out []byte) ([]byte, bool) {
 	return out, hasCommand
 }
 
+// isBarePrompt reports whether the unterminated row line holds a prompt with
+// no command typed after it yet: the previous command's output has ended. It
+// has no side effects, so it can run on every feed.
+func (p *promptTracker) isBarePrompt(line []byte) bool {
+	if p.marked {
+		return len(bytes.TrimSpace(line)) <= len(bytes.TrimSpace(p.markedPrompt))
+	}
+	if prompt, cmd := SplitPrompt(line); prompt != nil {
+		return len(bytes.TrimSpace(cmd)) == 0
+	}
+	if p.networkMode {
+		if _, cmd, ok := splitNWPrompt(line); ok {
+			return len(bytes.TrimSpace(cmd)) == 0
+		}
+	}
+	return false
+}
+
 // lineCommitted forgets the snapshot and prompt mark of the row that was
 // just committed.
 func (p *promptTracker) lineCommitted() {

@@ -152,6 +152,19 @@ func (w *rowWindow) eraseBelow() {
 // the session every time the user runs clear or presses Ctrl+L.
 func (w *rowWindow) eraseAll() error { return w.flush() }
 
+// flushAbove writes out the rows above the cursor when the cursor sits on a
+// new row (no redraw in progress). It runs when the prompt returns or a
+// command line is committed: the previous command has finished, so its
+// output is written to disk and an in-progress session can be exported up to
+// that command. While the cursor is
+// inside a redraw region nothing is written, so the region can still collapse.
+func (w *rowWindow) flushAbove() error {
+	if w.cursor != len(w.rows) {
+		return nil
+	}
+	return w.flush()
+}
+
 // flush writes every remaining pending row in order, e.g. once the session
 // ends and no further redraw can occur.
 func (w *rowWindow) flush() error {
