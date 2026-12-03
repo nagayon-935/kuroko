@@ -751,3 +751,31 @@ func TestViewerJumpAndPageNavigation(t *testing.T) {
 		t.Fatalf("g on timeline: selected = %d; want 0", v.selected)
 	}
 }
+
+func TestLoadSessionErrorSaysOpeningFailedForMissingLog(t *testing.T) {
+	_, err := loadSession(filepath.Join(t.TempDir(), "missing.log"))
+	if err == nil || !strings.HasPrefix(err.Error(), "opening log file: ") {
+		t.Errorf("loadSession(missing) error = %v; want prefix %q", err, "opening log file: ")
+	}
+}
+
+func TestParseCommandMetaSeparatesInlineAndNextLineFormats(t *testing.T) {
+	tests := []struct {
+		meta       string
+		wantTS     string
+		wantCmd    string
+		wantInline bool
+	}{
+		{"# kuroko:cmd:2026-06-18T12:00:01+09:00|show ip route\r", "2026-06-18T12:00:01+09:00", "show ip route", true},
+		{"# kuroko:cmd:2026-06-18T12:00:01+09:00\r", "2026-06-18T12:00:01+09:00", "", false},
+	}
+	for _, tt := range tests {
+		ts, cmd, inline := parseCommandMeta([]byte(tt.meta))
+		if ts != tt.wantTS || cmd != tt.wantCmd || inline != tt.wantInline {
+			t.Errorf("parseCommandMeta(%q) = %q, %q, %v; want %q, %q, %v", tt.meta, ts, cmd, inline, tt.wantTS, tt.wantCmd, tt.wantInline)
+		}
+	}
+	if got := parseCommands([]byte("# kuroko:cmd:2026-06-18T12:00:01+09:00")); len(got) != 1 || got[0].Command != "" {
+		t.Errorf("metadata as last line without LF = %+v; want one command with empty text", got)
+	}
+}

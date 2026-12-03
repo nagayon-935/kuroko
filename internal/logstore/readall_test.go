@@ -68,13 +68,68 @@ func TestGzipSizeHintAcceptsOnlyPlausibleTrailers(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := gzipSizeHint(writeTempFile(t, "x.log.gz", tt.data)); got != tt.want {
+			f := openTemp(t, "x.log.gz", tt.data)
+			if got := gzipSizeHint(f); got != tt.want {
 				t.Errorf("gzipSizeHint = %d; want %d", got, tt.want)
 			}
 		})
 	}
-	if got := gzipSizeHint(filepath.Join(t.TempDir(), "missing.gz")); got != 0 {
-		t.Errorf("gzipSizeHint(missing) = %d; want 0", got)
+}
+
+func openTemp(t *testing.T, name string, data []byte) *os.File {
+	t.Helper()
+	f, err := os.Open(writeTempFile(t, name, data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+func TestCapHintRejectsNonPositiveAndOversizedHints(t *testing.T) {
+	tests := []struct {
+		n    int64
+		want int
+	}{
+		{-1, 0},
+		{0, 0},
+		{1, 1},
+		{maxSizeHint, maxSizeHint},
+		{maxSizeHint + 1, 0},
+	}
+	for _, tt := range tests {
+		if got := capHint(tt.n); got != tt.want {
+			t.Errorf("capHint(%d) = %d; want %d", tt.n, got, tt.want)
+		}
+	}
+}
+
+func TestSizeHintUsesTheOpenedFile(t *testing.T) {
+	body := variedLog(500)
+	tests := []struct {
+		name     string
+		filename string
+		data     []byte
+		want     int
+	}{
+		{"plain uses file size", "x.log", []byte(body), len(body)},
+		{"empty plain has no hint", "x.log", nil, 0},
+		{"gzip uses trailer", "x.log.gz", gzipMembers(t, body), len(body)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, err := Open(writeTempFile(t, tt.filename, tt.data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			if got := sizeHint(r); got != tt.want {
+				t.Errorf("sizeHint = %d; want %d", got, tt.want)
+			}
+		})
+	}
+	if got := sizeHint(strings.NewReader(body)); got != 0 {
+		t.Errorf("sizeHint(non-file reader) = %d; want 0", got)
 	}
 }
 
@@ -110,11 +165,24 @@ func TestReadAllReturnsWholeLog(t *testing.T) {
 	}
 }
 
-func TestReadAllRejectsMissingAndNonRegularFiles(t *testing.T) {
+func TestReadAllErrorsSayWhetherOpeningOrReadingFailed(t *testing.T) {
 	dir := t.TempDir()
-	for _, p := range []string{filepath.Join(dir, "missing.log"), dir} {
-		if _, err := ReadAll(p); err == nil {
-			t.Errorf("ReadAll(%q) error = nil; want error", p)
-		}
+	corrupt := writeTempFile(t, "x.log.gz", withTrailer(gzipMembers(t, variedLog(50)), 0))
+	tests := []struct {
+		name       string
+		path       string
+		wantPrefix string
+	}{
+		{"missing file", filepath.Join(dir, "missing.log"), "opening log file: "},
+		{"directory", dir, "opening log file: "},
+		{"corrupt gzip body", corrupt, "reading log data: "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ReadAll(tt.path)
+			if err == nil || !strings.HasPrefix(err.Error(), tt.wantPrefix) {
+				t.Errorf("ReadAll(%q) error = %v; want prefix %q", tt.path, err, tt.wantPrefix)
+			}
+		})
 	}
 }

@@ -2,7 +2,6 @@ package viewer
 
 import (
 	"bytes"
-	"fmt"
 	"strings"
 
 	"github.com/nagayon-935/kuroko/internal/logger"
@@ -81,9 +80,10 @@ func newViewer(logPath string) (*Viewer, error) {
 }
 
 func loadSession(logPath string) (*Viewer, error) {
+	// ReadAll's errors already say whether opening or reading failed.
 	logData, err := logstore.ReadAll(logPath)
 	if err != nil {
-		return nil, fmt.Errorf("reading log file: %w", err)
+		return nil, err
 	}
 
 	v := &Viewer{
@@ -187,11 +187,11 @@ func parseCommands(data []byte) []CommandMetadata {
 	for pos := 0; pos <= len(data); {
 		line, rest, found := bytes.Cut(data[pos:], []byte{'\n'})
 		if logstore.IsCommandMeta(line) {
-			var next []byte
-			if found {
-				next, _, _ = bytes.Cut(rest, []byte{'\n'})
+			timestamp, command, inline := parseCommandMeta(line)
+			if !inline && found {
+				next, _, _ := bytes.Cut(rest, []byte{'\n'})
+				command = commandFromLine(next)
 			}
-			timestamp, command := parseCommandMeta(line, next, found)
 			cmds = append(cmds, CommandMetadata{Timestamp: timestamp, Command: command, Offset: int64(pos)})
 		}
 		if !found {
@@ -202,26 +202,30 @@ func parseCommands(data []byte) []CommandMetadata {
 	return cmds
 }
 
-// parseCommandMeta extracts the timestamp and command from metadata line
-// meta. The current format stores only the timestamp and takes the command
-// from the following line (prompt + command; it is intentionally not
-// CR-trimmed before prompt splitting), present only when hasNext; the older
-// "timestamp|command" format stores both.
-func parseCommandMeta(meta, next []byte, hasNext bool) (timestamp, command string) {
+// parseCommandMeta splits metadata line meta into its timestamp and, for the
+// older "timestamp|command" format, its command (inline=true). The current
+// format stores only the timestamp: the command is on the following line,
+// for the caller to read with commandFromLine.
+func parseCommandMeta(meta []byte) (timestamp, command string, inline bool) {
 	payload := string(bytes.TrimSuffix(meta, []byte{'\r'})[len(logstore.CommandMetaPrefix):])
 	if ts, cmd, ok := strings.Cut(payload, "|"); ok {
-		timestamp, command = ts, cmd
-	} else {
-		timestamp = payload
-		if hasNext {
-			if _, cmdBytes, _ := logger.SplitAnyPrompt(next); len(cmdBytes) > 0 {
-				command = string(cmdBytes)
-			} else {
-				command = string(next)
-			}
-		}
+		return ts, cleanCommand(cmd), true
 	}
-	return timestamp, strings.TrimSpace(strings.ReplaceAll(command, "\r", ""))
+	return payload, "", false
+}
+
+// commandFromLine extracts the command from the line logged after a metadata
+// line (prompt + command), or the whole line when no prompt is recognised.
+// The line is intentionally not CR-trimmed before prompt splitting.
+func commandFromLine(line []byte) string {
+	if _, cmd, _ := logger.SplitAnyPrompt(line); len(cmd) > 0 {
+		return cleanCommand(string(cmd))
+	}
+	return cleanCommand(string(line))
+}
+
+func cleanCommand(command string) string {
+	return strings.TrimSpace(strings.ReplaceAll(command, "\r", ""))
 }
 
 func (v *Viewer) updateFilter() {
