@@ -131,6 +131,68 @@ alias screen='kuroko screen'
 | `e` | 選択中の内容をテキストに書き出す |
 | `q` / Esc | ビューアや一覧を閉じる |
 
+## ログの保存先と設定
+
+### 保存先とフォルダ構成
+
+既定では `~/.kuroko/logs/` 配下に、コマンドや接続先ごとのディレクトリを作成して保存します（ディレクトリ権限 `0700`、ファイル権限 `0600`）。
+
+```text
+~/.kuroko/logs/
+├── ssh/<host>/YYYYMMDD_HHMMSS_ssh_<host>.log
+├── screen/<device>/YYYYMMDD_HHMMSS_screen_<device>.log
+└── bash/YYYYMMDD_HHMMSS_bash.log
+```
+
+保存先は次の優先順位で決まります（上が優先）。
+
+| 優先順 | 指定方法 | 例 |
+|--------|----------|----|
+| 1 | CLI フラグ（`-d` / `--log-dir`） | `kuroko -d ~/work/logs ssh user@host` |
+| 2 | 環境変数 | `export KUROKO_LOG_DIR="$HOME/work/logs"` |
+| 3 | 設定ファイル（`~/.kuroko/config.json`） | `"log_dir": "/path/to/logs"` |
+| 4 | 既定値 | `~/.kuroko/logs/` |
+
+### 設定ファイル（`~/.kuroko/config.json`）
+
+初期状態では設定ファイルなしで動作します。保存先の変更や、gzip 圧縮・ローテーション・認証情報のマスキング・接続先バナー・Discord / Slack 通知を有効にしたい場合は `~/.kuroko/config.json` を作成します（必要な項目だけの記述で構いません）。
+
+```json
+{
+  "log_dir": "/path/to/logs",
+  "storage": {
+    "compress_on_close": true,
+    "compress_threshold_mb": 1,
+    "rotation": {
+      "enabled": true,
+      "max_age_days": 30,
+      "max_total_size_mb": 1024
+    }
+  },
+  "redaction": {
+    "enabled": true
+  },
+  "banner": {
+    "enabled": true,
+    "rules": [
+      { "match": "prod", "label": "PRODUCTION", "color": "red" }
+    ]
+  },
+  "notifier": {
+    "type": "discord",
+    "webhook_url": "https://discord.com/api/webhooks/..."
+  }
+}
+```
+
+設定を書いたら、次のコマンドで有効な設定値やキー名の誤りを確認できます。
+
+```bash
+kuroko config check
+```
+
+通知まわりの環境変数や各項目の詳細は [利用ガイドの設定セクション](docs/usage.md#設定) を参照してください。
+
 ## 利用ガイド
 
 - [検索・追従・書き出しの詳細](docs/usage.md#ログの閲覧と活用)
