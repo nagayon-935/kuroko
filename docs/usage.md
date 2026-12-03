@@ -66,6 +66,27 @@ PROMPT=$'%{\e]133;A\a%}'"$PROMPT"$'%{\e]133;B\a%}'
 
 設定を変える場合は `~/.kuroko/config.json` を作成します。`kuroko config check` で現在の設定とキー名などの警告を確認できます。Webhook URL は設定の有無だけを表示します。警告や読み込みエラーがあれば終了コードは `1` です。
 
+### 設定項目一覧
+
+| キー | 型 | 既定値 | 説明 |
+|------|----|--------|------|
+| `log_dir` | `string` | `~/.kuroko/logs` | ログの保存先ディレクトリ。`--log-dir` / `KUROKO_LOG_DIR` で上書き可能 |
+| `storage.compress_on_close` | `bool` | `false` | セッション終了時にログを gzip 圧縮するかどうか |
+| `storage.compress_threshold_mb` | `int` | `0` | 圧縮対象とする最小サイズ（MiB）。`0` のときはサイズにかかわらず圧縮 |
+| `storage.rotation.enabled` | `bool` | `false` | 古いログの自動削除（ローテーション）を有効にするかどうか |
+| `storage.rotation.max_age_days` | `int` | `30` | ログの保存日数上限（日）。超過分を削除。`0` で日数条件を無効化 |
+| `storage.rotation.max_total_size_mb` | `int` | `1024` | ログの総容量上限（MiB）。超過分を古い順に削除。`0` で容量条件を無効化 |
+| `redaction.enabled` | `bool` | `false` | 保存前に認証情報（API キー、トークン、秘密鍵など）を伏せ字にするかどうか |
+| `banner.enabled` | `bool` | `true` | セッション開始時に接続先バナーを標準エラー出力へ表示するかどうか |
+| `banner.rules` | `array` | `[]` | 接続先に応じて強調バナーを表示するルール一覧（最初に一致したルールを適用） |
+| `banner.rules[].match` | `string` | `""` | 接続先名・解決済みホスト名に対する部分一致文字列（大文字・小文字を区別しない） |
+| `banner.rules[].label` | `string` | `""` | バナー内に `[LABEL]` 形式で表示するラベル名 |
+| `banner.rules[].color` | `string` | `""` | バナーの表示色（`red` / `yellow` / `green` / `cyan` / `blue` / `magenta`） |
+| `notifier.type` | `string` | `"none"` | 通知先の種類（`none` / `discord` / `slack`）。`KUROKO_NOTIFIER` で上書き可能 |
+| `notifier.webhook_url` | `string` | `""` | Discord / Slack の Webhook URL。`KUROKO_WEBHOOK_URL` で上書き可能 |
+| `notifier.include_args` | `bool` | `false` | 通知にコマンド引数と接続先ログインユーザーを含めるかどうか。`KUROKO_NOTIFIER_INCLUDE_ARGS` で上書き可能 |
+| `notifier.include_log` | `bool` | `false` | 終了通知にログ内容（Discord は添付、Slack は末尾抜粋）を含めるかどうか。`KUROKO_NOTIFIER_INCLUDE_LOG` で上書き可能 |
+
 ### 保存先と保管
 
 ログの保存先は `--log-dir`、`KUROKO_LOG_DIR`、設定ファイルの `log_dir`、既定値の順に優先します。既定の保存先は `~/.kuroko/logs/` です。配下に `ssh/<host>/`、`screen/<device>/`、`bash/` などのフォルダを作り、ファイル名に開始日時を付けます。ディレクトリは `0700`、ログは `0600` で新規作成されます。
