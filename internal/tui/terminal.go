@@ -81,6 +81,35 @@ func (t *Terminal) Close() {
 	t.Suspend()
 }
 
+// Run opens the terminal in raw mode, then repeatedly calls draw and reads a
+// key until step returns quit=true or an error occurs. Empty reads are skipped.
+func Run(draw func(), step func(t *Terminal, key []byte) (quit bool, err error)) error {
+	t, err := Open()
+	if err != nil {
+		return err
+	}
+	defer t.Close()
+
+	for {
+		draw()
+
+		key, err := ReadKey()
+		if err != nil {
+			return err
+		}
+		if len(key) == 0 {
+			continue
+		}
+		quit, err := step(t, key)
+		if err != nil {
+			return err
+		}
+		if quit {
+			return nil
+		}
+	}
+}
+
 // Size returns the terminal size, falling back to 80x24 when it cannot be
 // determined (e.g. stdin is not a terminal).
 func Size() (width, height int) {

@@ -1,12 +1,20 @@
 package tui
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"strings"
 	"unicode"
+
+	"github.com/nagayon-935/kuroko/internal/textwidth"
 )
 
 const (
+	// ChromeHeight is the number of terminal rows consumed by the header, the
+	// blank spacer line, and the footer, leaving the remainder for the body.
+	ChromeHeight = 3
+
 	// Home moves the cursor to the top-left corner without clearing, so
 	// frames are redrawn in place without flicker.
 	Home = "\x1b[H"
@@ -69,6 +77,48 @@ func FollowSelection(selected, scroll, bodyHeight int) int {
 		return selected - bodyHeight + 1
 	}
 	return scroll
+}
+
+// BodyHeight returns the number of body rows available in a terminal of height
+// rows after reserving ChromeHeight rows for the header, spacer, and footer.
+func BodyHeight(height int) int {
+	return max(1, height-ChromeHeight)
+}
+
+// WriteFrame renders a full-screen frame (inverse header, blank spacer, body
+// rows from row(r), and inverse footer at the bottom row) in a single write to w.
+func WriteFrame(w io.Writer, width, height int, header, footer string, row func(r int) string) {
+	var out bytes.Buffer
+	out.WriteString(Home)
+	out.WriteString(Inverse(textwidth.Fit(header, width)) + ClearEOL + "\r\n")
+	out.WriteString(ClearEOL + "\r\n")
+	body := BodyHeight(height)
+	for r := 0; r < body; r++ {
+		out.WriteString(row(r) + ClearEOL + "\r\n")
+	}
+	out.WriteString(MoveToRow(height))
+	out.WriteString(Inverse(textwidth.Fit(footer, width)) + ClearEOL)
+	_, _ = w.Write(out.Bytes())
+}
+
+// FormatListRow formats a list row with a "> " or "  " prefix fitted to width
+// display columns, highlighting it in inverse video when selected.
+func FormatListRow(text string, width int, selected bool) string {
+	prefix := "  "
+	if selected {
+		prefix = "> "
+	}
+	line := textwidth.Fit(prefix+text, width)
+	if selected {
+		line = Inverse(line)
+	}
+	return line
+}
+
+// BodyClickIndex converts a 1-based mouse Y coordinate inside a framed view
+// (with ChromeHeight header/spacer offset) into a list index, or -1 if outside.
+func BodyClickIndex(mouseY, scroll, count int) int {
+	return ClickRowToIndex(mouseY-ChromeHeight, scroll, count)
 }
 
 // ClickRowToIndex converts a mouse click's on-screen row r (already

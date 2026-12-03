@@ -223,37 +223,36 @@ func (t *terminal) handleOSC(payload []byte) {
 // handleCSI applies a complete CSI sequence (seq starts with ESC [).
 func (t *terminal) handleCSI(seq []byte) error {
 	final := seq[len(seq)-1]
-	params := string(seq[2 : len(seq)-1])
+	params := seq[2 : len(seq)-1]
 	if !isStandardCSIParams(params) {
 		return nil
 	}
-	n := csiCount(params)
 
 	switch final {
 	case 'K': // Clear line from cursor
-		switch params {
+		switch string(params) {
 		case "", "0":
 			t.line.eraseToEnd()
 		case "2":
 			t.line.reset()
 		}
 	case 'C': // Cursor Forward (Right)
-		t.line.forward(n)
+		t.line.forward(csiCount(params))
 	case 'D': // Cursor Backward (Left)
-		t.line.backward(n)
+		t.line.backward(csiCount(params))
 	case 'A': // Cursor Up
-		t.rows.up(n)
+		t.rows.up(csiCount(params))
 	case 'B': // Cursor Down
-		t.rows.down(n)
+		t.rows.down(csiCount(params))
 	case 'J': // Erase in Display
-		switch params {
+		switch string(params) {
 		case "", "0":
 			t.rows.eraseBelow()
 		case "2", "3":
 			return t.rows.eraseAll()
 		}
 	case 'P': // Delete character(s) at cursor
-		t.line.deleteChars(n)
+		t.line.deleteChars(csiCount(params))
 	}
 	return nil
 }
@@ -276,9 +275,5 @@ func (t *terminal) finish() error {
 	if t.redactor != nil {
 		out = t.redactor.redact(out)
 	}
-	if _, err := t.rows.out.Write(out); err != nil {
-		return err
-	}
-	_, err := t.rows.out.Write(newline)
-	return err
+	return t.rows.write(pendingRow{text: out})
 }

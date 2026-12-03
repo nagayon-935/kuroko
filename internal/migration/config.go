@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,7 +23,7 @@ type legacySettings struct {
 
 func readLegacySettings(path string) (legacySettings, error) {
 	data, err := readRegular(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return legacySettings{}, nil
 	}
 	if err != nil {
@@ -71,10 +74,7 @@ func planConfig(paths config.Paths, settings legacySettings) (*transfer, error) 
 	if settings.values == nil {
 		return nil, checkExistingConfig(paths)
 	}
-	values := make(map[string]json.RawMessage, len(settings.values)+1)
-	for key, value := range settings.values {
-		values[key] = value
-	}
+	values := maps.Clone(settings.values)
 	values["log_dir"], _ = json.Marshal(paths.LogDirectory)
 	translated, err := json.MarshalIndent(values, "", "  ")
 	if err != nil {
@@ -87,7 +87,7 @@ func planConfig(paths config.Paths, settings legacySettings) (*transfer, error) 
 			return nil, fmt.Errorf("new config conflicts with legacy config; both files have been preserved")
 		}
 		translated = existing // retain equivalent user formatting
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	info, err := os.Stat(paths.LegacyConfigFile)
@@ -99,7 +99,7 @@ func planConfig(paths config.Paths, settings legacySettings) (*transfer, error) 
 
 func checkExistingConfig(paths config.Paths) error {
 	existing, err := readRegular(paths.ConfigFile)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {

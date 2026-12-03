@@ -1,16 +1,17 @@
 package viewer
 
 import (
+	"cmp"
 	"fmt"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/nagayon-935/kuroko/internal/config"
 	"github.com/nagayon-935/kuroko/internal/logger"
 	"github.com/nagayon-935/kuroko/internal/logstore"
+	"github.com/nagayon-935/kuroko/internal/tui"
 )
 
 type selectorItem struct {
@@ -38,8 +39,8 @@ type LogSelector struct {
 	statusMessage string
 }
 
-func RunSelector(cfg *config.Config) error {
-	s, err := newSelector(cfg.LogDir)
+func RunSelector(logDir string) error {
+	s, err := newSelector(logDir)
 	if err != nil {
 		return err
 	}
@@ -119,21 +120,16 @@ func scanEntry(entry logstore.LogFile) *selectorItem {
 }
 
 func (s *LogSelector) applySortOrder(items []selectorItem) {
-	sort.Slice(items, func(i, j int) bool {
-		ti, tj := items[i].started(), items[j].started()
-		if ti.Equal(tj) {
-			ti, tj = items[i].modTime, items[j].modTime
-		}
-		if ti.Equal(tj) {
-			if s.sortDesc {
-				return items[i].name > items[j].name
-			}
-			return items[i].name < items[j].name
-		}
+	slices.SortFunc(items, func(a, b selectorItem) int {
+		c := cmp.Or(
+			a.started().Compare(b.started()),
+			a.modTime.Compare(b.modTime),
+			cmp.Compare(a.name, b.name),
+		)
 		if s.sortDesc {
-			return ti.After(tj)
+			return -c
 		}
-		return ti.Before(tj)
+		return c
 	})
 }
 
@@ -153,29 +149,20 @@ func (s *LogSelector) updateFilter() {
 			s.filtered = append(s.filtered, item)
 		}
 	}
-	if s.selected >= len(s.filtered) {
-		s.selected = len(s.filtered) - 1
-	}
-	if s.selected < 0 {
-		s.selected = 0
-	}
+	s.selected = tui.ClampIndex(s.selected, len(s.filtered))
 }
 
 func (s *LogSelector) moveSelection(delta int) {
 	if len(s.filtered) == 0 {
 		return
 	}
-	s.selected = max(0, min(s.selected+delta, len(s.filtered)-1))
+	s.selected = tui.ClampIndex(s.selected+delta, len(s.filtered))
 }
 
 // bodyHeight returns the number of rows available for the log list,
-// reserving chromeHeight rows for the header, spacer, and footer.
+// reserving tui.ChromeHeight rows for the header, spacer, and footer.
 func (s *LogSelector) bodyHeight() int {
-	h := s.height - chromeHeight
-	if h < 1 {
-		h = 1
-	}
-	return h
+	return tui.BodyHeight(s.height)
 }
 
 func (item selectorItem) started() time.Time {

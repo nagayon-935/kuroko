@@ -4,13 +4,14 @@ package logsearch
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/nagayon-935/kuroko/internal/logstore"
@@ -117,13 +118,13 @@ func truncateText(text []byte) string {
 // stop. Unreadable logs are warned about and skipped; writeError aborts.
 func scanLogs(dir string, warn io.Writer, scan func(logstore.LogFile) (matched, stop bool, err error)) (Result, error) {
 	files, err := logstore.ListLogFiles(dir)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return Result{}, nil // no log directory yet means no logs
 	}
 	if err != nil {
 		return Result{}, err
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].RelativePath < files[j].RelativePath })
+	slices.SortFunc(files, func(a, b logstore.LogFile) int { return cmp.Compare(a.RelativePath, b.RelativePath) })
 
 	var res Result
 	for _, f := range files {
@@ -209,6 +210,10 @@ func scanFile(br *bufio.Reader, path string, re *regexp.Regexp, visit func(n int
 	}
 }
 
+func trimEOL(b []byte) []byte {
+	return bytes.TrimSuffix(bytes.TrimSuffix(b, []byte("\n")), []byte("\r"))
+}
+
 // readLine returns the next line without its newline (and without a trailing
 // carriage return), truncated to MaxLineBytes. Lines that fit in br's buffer
 // alias br directly (zero allocations); lines spanning multiple chunks use
@@ -219,9 +224,7 @@ func readLine(br *bufio.Reader, longBuf []byte) ([]byte, []byte, error) {
 		if len(chunk) > MaxLineBytes {
 			chunk = chunk[:MaxLineBytes]
 		}
-		chunk = bytes.TrimSuffix(chunk, []byte("\n"))
-		chunk = bytes.TrimSuffix(chunk, []byte("\r"))
-		return chunk, longBuf, err
+		return trimEOL(chunk), longBuf, err
 	}
 
 	longBuf = append(longBuf[:0], chunk[:min(len(chunk), MaxLineBytes)]...)
@@ -233,8 +236,6 @@ func readLine(br *bufio.Reader, longBuf []byte) ([]byte, []byte, error) {
 		if err == bufio.ErrBufferFull {
 			continue
 		}
-		line := bytes.TrimSuffix(longBuf, []byte("\n"))
-		line = bytes.TrimSuffix(line, []byte("\r"))
-		return line, longBuf, err
+		return trimEOL(longBuf), longBuf, err
 	}
 }

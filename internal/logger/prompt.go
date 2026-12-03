@@ -135,6 +135,12 @@ type promptTracker struct {
 	storedPrompt []byte // last verified shell prompt; used to recover from readline history contamination
 	marked       bool   // the current row carries an OSC 133 prompt-end mark
 	markedPrompt []byte // the row's text up to that mark: the prompt itself
+	rebuildBuf   []byte // reusable buffer for reattaching a prompt to a bare command
+}
+
+func (p *promptTracker) join(a, b []byte) []byte {
+	p.rebuildBuf = append(append(p.rebuildBuf[:0], a...), b...)
+	return p.rebuildBuf
 }
 
 // markPromptEnd records that the current row's text up to the cursor, line,
@@ -155,11 +161,11 @@ func (p *promptTracker) classifyMarked(out []byte) ([]byte, bool) {
 		return out, len(bytes.TrimSpace(cmd)) > 0
 	}
 	if len(out) == 0 {
-		return append([]byte{}, prompt...), false
+		return p.join(prompt, nil), false
 	}
 	// readline's accept-line redraw overwrote the prompt with the bare
 	// command; put the marked prompt back in front of it.
-	return append(append([]byte{}, prompt...), out...), true
+	return p.join(prompt, out), true
 }
 
 // snapshot records line as the pre-overwrite row when it carries a prompt.
@@ -256,11 +262,11 @@ func (p *promptTracker) restoreSavedPrompt(out []byte) ([]byte, bool) {
 	if bytes.Equal(cmd, bare) || len(cmd) == 0 {
 		// Case 2: Prompt + command matches bare command, or savedLine is just the prompt.
 		p.storedPrompt = append(p.storedPrompt[:0], prompt...)
-		return append(append([]byte{}, prompt...), bare...), true
+		return p.join(prompt, bare), true
 	}
 	if len(p.storedPrompt) > 0 {
 		// Case 3: History contamination (mismatch). Reconstruct from stored prompt.
-		return append(append([]byte{}, p.storedPrompt...), bare...), true
+		return p.join(p.storedPrompt, bare), true
 	}
 	return out, false
 }

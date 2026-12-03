@@ -2,7 +2,9 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strconv"
 
@@ -131,7 +133,7 @@ func Inspect(opt Options) (*Report, error) {
 	// 1. config.json
 	configFile := paths.ConfigFile
 	data, err := os.ReadFile(configFile)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		// Keep old settings available until an explicit, verified migration.
 		configFile = paths.LegacyConfigFile
 		data, err = os.ReadFile(configFile)
@@ -148,7 +150,7 @@ func Inspect(opt Options) (*Report, error) {
 		if err != nil {
 			return nil, fmt.Errorf("parsing config %s: %w", configFile, err)
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("reading config %s: %w", configFile, err)
 	}
 

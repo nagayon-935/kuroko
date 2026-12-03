@@ -3,10 +3,11 @@ package logstore
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -69,7 +70,7 @@ func RotateLogs(logDir string, maxAgeDays int, maxTotalSizeMB int) error {
 		}
 		info, err := entry.Info()
 		if err != nil {
-			if !os.IsNotExist(err) {
+			if !errors.Is(err, fs.ErrNotExist) {
 				rotationErr = errors.Join(rotationErr, fmt.Errorf("stat %s: %w", entry.RelativePath, err))
 			}
 			continue
@@ -98,8 +99,8 @@ func RotateLogs(logDir string, maxAgeDays int, maxTotalSizeMB int) error {
 	}
 
 	// 2. Sort by modTime (oldest first) and delete until total size is within the limit
-	sort.Slice(files, func(i, j int) bool {
-		return files[i].modTime.Before(files[j].modTime)
+	slices.SortFunc(files, func(a, b fileInfo) int {
+		return a.modTime.Compare(b.modTime)
 	})
 
 	for _, f := range files {
@@ -129,7 +130,7 @@ func removeRotationCandidate(path string, idle time.Duration) (bool, error) {
 	if lockErr != nil || (!finished && idle < abandonedLogAge) {
 		return false, nil
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, fmt.Errorf("remove %s: %w", path, err)
 	}
 	return true, nil

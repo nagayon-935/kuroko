@@ -3,8 +3,10 @@ package migration
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -84,7 +86,7 @@ func copyVerified(p transfer) error {
 			return fmt.Errorf("destination changed: %s", p.destination)
 		}
 		return nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	src, err := openLocked(p.source)

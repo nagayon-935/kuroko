@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nagayon-935/kuroko/internal/config"
 	"github.com/nagayon-935/kuroko/internal/textwidth"
 )
 
@@ -257,8 +256,7 @@ func TestSelectorDrawScrollsToKeepSelectionVisible(t *testing.T) {
 
 func TestRunSelectorNonTerminal(t *testing.T) {
 	tmp := t.TempDir()
-	cfg := &config.Config{LogDir: tmp}
-	err := RunSelector(cfg)
+	err := RunSelector(tmp)
 	if err == nil {
 		t.Error("expected error when stdin is not a terminal")
 	}

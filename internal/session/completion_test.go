@@ -96,3 +96,20 @@ func TestFinishCompletionUsesCompressedPath(t *testing.T) {
 		t.Fatal(b.String())
 	}
 }
+
+func TestFinishSkipsCompressionWhenLogFailed(t *testing.T) {
+	s, err := New(&config.Config{LogDir: t.TempDir(), Storage: config.StorageConfig{CompressOnClose: true}}, []string{"echo", "partial"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.log.Close(0) })
+	s.logFailed.Store(true)
+	s.start = time.Now()
+	s.finish(0)
+	if _, err := os.Stat(s.log.Path); err != nil {
+		t.Fatalf("incomplete log should remain uncompressed: %v", err)
+	}
+	if _, err := os.Stat(s.log.Path + ".gz"); err == nil {
+		t.Fatal("incomplete log must not be compressed")
+	}
+}

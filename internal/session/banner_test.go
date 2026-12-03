@@ -200,3 +200,46 @@ func TestBannerSanitizesEscapeAndBidiChars(t *testing.T) {
 		t.Errorf("banner did not strip terminal escape or bidi control characters: %q", out)
 	}
 }
+
+func TestBannerEmptyMatchRuleSkipped(t *testing.T) {
+	t.Run("falls through to plain banner", func(t *testing.T) {
+		var buf bytes.Buffer
+		cfg := &config.Config{
+			Banner: config.BannerConfig{
+				Enabled: true,
+				Rules: []config.BannerRule{
+					{Match: "", Label: "EMPTY", Color: "red"},
+				},
+			},
+		}
+		writeBanner(&buf, []string{"ssh", "admin@lab-router"}, cfg)
+		out := buf.String()
+		if strings.Contains(out, "EMPTY") {
+			t.Errorf("empty Match rule should be skipped, got:\n%s", out)
+		}
+		if strings.Contains(out, "\x1b[") {
+			t.Errorf("expected plain banner without ANSI color, got:\n%s", out)
+		}
+	})
+
+	t.Run("falls through to next matching rule", func(t *testing.T) {
+		var buf bytes.Buffer
+		cfg := &config.Config{
+			Banner: config.BannerConfig{
+				Enabled: true,
+				Rules: []config.BannerRule{
+					{Match: "", Label: "EMPTY", Color: "red"},
+					{Match: "stg", Label: "STAGING", Color: "yellow"},
+				},
+			},
+		}
+		writeBanner(&buf, []string{"ssh", "admin@stg-router"}, cfg)
+		out := buf.String()
+		if strings.Contains(out, "EMPTY") {
+			t.Errorf("empty Match rule should be skipped, got:\n%s", out)
+		}
+		if !strings.Contains(out, "STAGING") {
+			t.Errorf("expected next matching rule STAGING, got:\n%s", out)
+		}
+	})
+}

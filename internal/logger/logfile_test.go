@@ -1,6 +1,8 @@
 package logger
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,7 +121,7 @@ func TestCreateLogFileSkipsDanglingSymlink(t *testing.T) {
 	if filepath.Base(f.Name()) != "session_1.log" {
 		t.Errorf("reserved %s; want session_1.log", f.Name())
 	}
-	if _, err := os.Stat(target); !os.IsNotExist(err) {
+	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("dangling symlink target was created: %v", err)
 	}
 }

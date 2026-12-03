@@ -19,7 +19,7 @@ func prepareStorage(paths config.Paths, source string) error {
 	}
 	// Resolve parent symlinks as well as the selected roots before copying.
 	resolved, err := filepath.EvalSymlinks(source)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -55,12 +55,12 @@ func cleanupSources(sources []string, legacyDirectory string) (bool, error) {
 		}
 		if _, err := os.Lstat(source); err == nil {
 			remaining = true
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return remaining, err
 		}
 	}
 	// Only remove the known legacy application directory when it is empty.
-	if err := os.Remove(legacyDirectory); err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTEMPTY) {
+	if err := os.Remove(legacyDirectory); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
 		return remaining, err
 	}
 	return remaining, nil
@@ -77,7 +77,7 @@ func overlaps(a, b string) bool {
 func removeEmptyTree(root string) error {
 	var dirs []string
 	err := filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
-		if os.IsNotExist(err) && path == root {
+		if errors.Is(err, fs.ErrNotExist) && path == root {
 			return nil
 		}
 		if err != nil {
@@ -92,7 +92,7 @@ func removeEmptyTree(root string) error {
 		return err
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {
-		if err := os.Remove(dirs[i]); err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTEMPTY) {
+		if err := os.Remove(dirs[i]); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
 			return err
 		}
 	}

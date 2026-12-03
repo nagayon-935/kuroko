@@ -2,26 +2,39 @@ package logger
 
 import "bytes"
 
-// Alternate-screen switches. 1049 is the modern form (vim / less / htop);
-// 47 and 1047 are the older private modes some full-screen apps still use.
-var (
-	enterAltScreen = [][]byte{[]byte("\x1b[?1049h"), []byte("\x1b[?1047h"), []byte("\x1b[?47h")}
-	exitAltScreen  = [][]byte{[]byte("\x1b[?1049l"), []byte("\x1b[?1047l"), []byte("\x1b[?47l")}
-)
+// csiPrivPrefix introduces a DEC private-mode CSI sequence (e.g. \x1b[?1049h).
+var csiPrivPrefix = []byte("\x1b[?")
 
-// indexAny returns the position and length of the earliest occurrence in data
-// of any of seqs, or -1 when none occurs.
-func indexAny(data []byte, seqs [][]byte) (idx, n int) {
-	idx = -1
-	for _, s := range seqs {
-		if i := bytes.Index(data, s); i >= 0 && (idx < 0 || i < idx) {
-			idx, n = i, len(s)
-		}
+// indexAltScreen returns the position and length of the earliest alternate-screen
+// switch (\x1b[?1049h, \x1b[?1047h, \x1b[?47h for enter=true, or ...l for
+// enter=false) in data, or (-1, 0) when none occurs.
+//
+// 1049 is the modern form (vim / less / htop); 47 and 1047 are the older
+// private modes some full-screen apps still use.
+func indexAltScreen(data []byte, enter bool) (idx, n int) {
+	final := byte('l')
+	if enter {
+		final = 'h'
 	}
-	return idx, n
+	off := 0
+	for {
+		pos := bytes.Index(data[off:], csiPrivPrefix)
+		if pos < 0 {
+			return -1, 0
+		}
+		abs := off + pos
+		rest := data[abs+len(csiPrivPrefix):]
+		switch {
+		case len(rest) >= 3 && rest[0] == '4' && rest[1] == '7' && rest[2] == final:
+			return abs, len(csiPrivPrefix) + 3
+		case len(rest) >= 5 && rest[0] == '1' && rest[1] == '0' && rest[2] == '4' && (rest[3] == '7' || rest[3] == '9') && rest[4] == final:
+			return abs, len(csiPrivPrefix) + 5
+		}
+		off = abs + len(csiPrivPrefix)
+	}
 }
 
-// normalizeLineEndings collapses any run of \r immediately followed by \n
+// normalizeLineEndingsInto collapses any run of \r immediately followed by \n
 // into a single \n, and leaves bare \r (not followed by \n) untouched.
 //
 // The local PTY driver (ONLCR) prepends \r before every \n it outputs, so
@@ -30,13 +43,6 @@ func indexAny(data []byte, seqs [][]byte) (idx, n int) {
 // the terminal sees a plain newline instead of a cursor-return + newline.
 // Bare \r (overwrite/carriage-return without newline) is preserved so that
 // the terminal can simulate readline's in-place line editing.
-func normalizeLineEndings(p []byte) []byte {
-	if bytes.IndexByte(p, '\r') < 0 {
-		return p
-	}
-	return normalizeLineEndingsInto(nil, p)
-}
-
 func normalizeLineEndingsInto(dst, p []byte) []byte {
 	if cap(dst) < len(p) {
 		dst = make([]byte, 0, len(p))
@@ -72,16 +78,13 @@ func normalizeLineEndingsInto(dst, p []byte) []byte {
 // only delay the text after it.
 func incompleteEscapePrefix(data []byte) int {
 	const maxScan = 32
-	start := len(data) - maxScan
-	if start < 0 {
-		start = 0
-	}
+	start := max(len(data)-maxScan, 0)
 	for i := len(data) - 1; i >= start; i-- {
 		if data[i] != 0x1b {
 			continue
 		}
 		tail := data[i:]
-		if len(tail) == 1 || (tail[1] == '[' && !isCompleteEscape(tail)) {
+		if len(tail) == 1 || (tail[1] == '[' && !isCompleteCSI(tail)) {
 			return len(tail)
 		}
 		return 0
@@ -89,43 +92,30 @@ func incompleteEscapePrefix(data []byte) int {
 	return 0
 }
 
-// isCompleteEscape reports whether seq (beginning with ESC) is a fully
-// terminated escape sequence.
-func isCompleteEscape(seq []byte) bool {
-	if len(seq) < 2 || seq[0] != 0x1b {
+// isCompleteCSI reports whether seq (beginning with ESC [) has reached its
+// final byte (0x40–0x7E) or been cancelled by CAN/SUB.
+func isCompleteCSI(seq []byte) bool {
+	if len(seq) < 2 || seq[0] != 0x1b || seq[1] != '[' {
 		return false
 	}
-	switch seq[1] {
-	case '[': // CSI — terminated by byte in [@-~]
-		for _, c := range seq[2:] {
-			if c >= '@' && c <= '~' {
-				return true
-			}
+	for _, c := range seq[2:] {
+		if (c >= '@' && c <= '~') || c == 0x18 || c == 0x1a {
+			return true
 		}
-		return false
-	case ']': // OSC — terminated by BEL or ST (ESC \)
-		for i, c := range seq[2:] {
-			if c == 0x07 || (c == 0x1b && i+3 < len(seq) && seq[i+3] == '\\') {
-				return true
-			}
-		}
-		return false
-	default: // two-char sequence
-		return len(seq) >= 2
 	}
+	return false
 }
 
 const maxCSICount = 4096
 
 // csiCount returns the repeat count N of a CSI sequence from its parameter
-// string: the first run of digits, or 1 when there is none (or it is 0).
+// bytes: the first run of digits, or 1 when there is none (or it is 0).
 // Counts are capped at maxCSICount to prevent integer overflow and unbounded
 // row allocations on crafted sequences.
-func csiCount(params string) int {
+func csiCount(params []byte) int {
 	var val int
 	var found bool
-	for i := 0; i < len(params); i++ {
-		c := params[i]
+	for _, c := range params {
 		if c >= '0' && c <= '9' {
 			val = min(val*10+int(c-'0'), maxCSICount)
 			found = true
@@ -142,9 +132,8 @@ func csiCount(params string) int {
 // isStandardCSIParams reports whether params contains only standard CSI
 // numeric parameter bytes (digits and ';'), excluding private-mode prefixes
 // ('?', '>', '<', '=') and intermediate bytes (0x20–0x2F).
-func isStandardCSIParams(params string) bool {
-	for i := 0; i < len(params); i++ {
-		c := params[i]
+func isStandardCSIParams(params []byte) bool {
+	for _, c := range params {
 		if (c < '0' || c > '9') && c != ';' {
 			return false
 		}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"strings"
 
 	"github.com/nagayon-935/kuroko/internal/completion"
 	"github.com/nagayon-935/kuroko/internal/config"
@@ -88,12 +89,9 @@ Environment variables:
   KUROKO_NOTIFIER_INCLUDE_LOG   Attach/quote session log in end notifications (true/false)
 `
 
-const (
-	logsUsage       = "usage: kuroko logs [--info]\nWithout --info, opens the interactive log selector.\n  --info  show storage root, counts, sizes and groups\n"
-	migrateUsage    = "usage: kuroko migrate [--from /absolute/log/directory]\nCopies legacy logs and config to ~/.kuroko, verifies SHA-256 checksums, then removes verified sources.\n"
-	configUsage     = "usage: kuroko config check\nShows effective settings and reports configuration issues.\n"
-	completionUsage = "usage: kuroko completion [bash|zsh|fish]\nPrints a shell completion script (defaults to bash).\n"
-)
+func synopsis(usage string) string {
+	return strings.SplitN(usage, "\n", 2)[0]
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -241,13 +239,15 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+const completionUsage = "usage: kuroko completion [bash|zsh|fish]\nPrints a shell completion script (defaults to bash).\n"
+
 func runCompletion(args []string, stdout, stderr io.Writer) error {
 	if isHelpFlag(args) {
 		fmt.Fprint(stderr, completionUsage)
 		return nil
 	}
 	if len(args) > 1 {
-		return fmt.Errorf("usage: kuroko completion [bash|zsh|fish]")
+		return fmt.Errorf("%s", synopsis(completionUsage))
 	}
 	shell := "bash"
 	if len(args) == 1 {

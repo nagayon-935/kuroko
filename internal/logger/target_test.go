@@ -202,6 +202,17 @@ func TestGenerateFilename(t *testing.T) {
 	}
 }
 
+// resolveSSHHostname runs "ssh -G <opts> -- <host>" to resolve an alias
+// using the supplied connection options. Returns the original target if
+// resolution fails or if the hostname is already the canonical name.
+func resolveSSHHostname(target string, opts []string) string {
+	user, host := splitUserHost(target)
+	if _, resolved, ok := lookupSSHConfig(host, opts); ok && resolved != host {
+		return user + resolved
+	}
+	return target
+}
+
 // TestResolveSSHHostname verifies the fallback path (no real ssh -G call).
 // We test that passing an already-canonical hostname returns it unchanged.
 func TestResolveSSHHostnameFallback(t *testing.T) {

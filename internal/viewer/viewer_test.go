@@ -1,9 +1,7 @@
 package viewer
 
 import (
-	"bytes"
 	"compress/gzip"
-	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
@@ -106,13 +104,12 @@ func TestParseMetadataNetworkPrompts(t *testing.T) {
 		{"user@junos> show route", "show route"},
 	} {
 		t.Run(tt.line, func(t *testing.T) {
-			v := &Viewer{logData: []byte("# kuroko:cmd:2026-06-18T12:00:01+09:00\n" + tt.line + "\n")}
-			v.parseMetadata()
-			if len(v.allCmds) != 1 {
-				t.Fatalf("commands = %v", v.allCmds)
+			cmds := parseCommands([]byte("# kuroko:cmd:2026-06-18T12:00:01+09:00\n" + tt.line + "\n"))
+			if len(cmds) != 1 {
+				t.Fatalf("commands = %v", cmds)
 			}
-			if v.allCmds[0].Command != tt.command {
-				t.Errorf("command = %q; want %q", v.allCmds[0].Command, tt.command)
+			if cmds[0].Command != tt.command {
+				t.Errorf("command = %q; want %q", cmds[0].Command, tt.command)
 			}
 		})
 	}
@@ -168,14 +165,14 @@ func TestUpdateFilter(t *testing.T) {
 	}
 
 	// Empty query: all commands included
-	v.searchQuery = ""
+	v.cmdFilter = ""
 	v.updateFilter()
 	if len(v.filteredIdx) != 3 {
 		t.Errorf("empty query: expected 3 results, got %d", len(v.filteredIdx))
 	}
 
 	// Case-insensitive substring search
-	v.searchQuery = "CAT"
+	v.cmdFilter = "CAT"
 	v.updateFilter()
 	if len(v.filteredIdx) != 1 {
 		t.Errorf("'CAT' query: expected 1, got %d", len(v.filteredIdx))
@@ -185,14 +182,14 @@ func TestUpdateFilter(t *testing.T) {
 	}
 
 	// Multi-match: "." is in "cat file.txt" and "vim config.go" but not "ls"
-	v.searchQuery = "."
+	v.cmdFilter = "."
 	v.updateFilter()
 	if len(v.filteredIdx) != 2 {
 		t.Errorf("'.' query: expected 2, got %d", len(v.filteredIdx))
 	}
 
 	// No match: filteredIdx is empty, selected is clamped to 0
-	v.searchQuery = "xxxxxxxx"
+	v.cmdFilter = "xxxxxxxx"
 	v.selected = 5
 	v.updateFilter()
 	if len(v.filteredIdx) != 0 {
@@ -272,7 +269,7 @@ func TestViewerDrawInSearch(t *testing.T) {
 		t.Fatalf("newViewer(): %v", err)
 	}
 	v.inSearch = true
-	v.searchQuery = "ls"
+	v.prompt = "ls"
 	v.draw()
 }
 
@@ -597,7 +594,7 @@ func TestViewerDrawSearchOutputMode(t *testing.T) {
 	}
 	v.inSearch = true
 	v.searchMode = SearchOutput
-	v.searchQuery = "file"
+	v.prompt = "file"
 	v.draw()
 }
 
@@ -621,7 +618,7 @@ func TestViewerDrawHeaderAndFooterAlignWithWideCharacters(t *testing.T) {
 	v.width, v.height = 80, 24
 	v.inSearch = true
 	v.searchMode = SearchCommands
-	v.searchQuery = "接続確認スイッチ"
+	v.prompt = "接続確認スイッチ"
 
 	restore := captureStdout(t)
 	v.draw()
@@ -669,21 +666,6 @@ func TestViewerAndSelectorSanitizeControlSequences(t *testing.T) {
 	}
 }
 
-func gzipBytes(t *testing.T, parts ...string) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	for _, p := range parts {
-		zw := gzip.NewWriter(&buf)
-		if _, err := zw.Write([]byte(p)); err != nil {
-			t.Fatal(err)
-		}
-		if err := zw.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return buf.Bytes()
-}
-
 func writeTemp(t *testing.T, name string, data []byte) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), name)
@@ -691,79 +673,6 @@ func writeTemp(t *testing.T, name string, data []byte) string {
 		t.Fatal(err)
 	}
 	return p
-}
-
-func withTrailer(data []byte, isize uint32) []byte {
-	out := append([]byte(nil), data...)
-	binary.LittleEndian.PutUint32(out[len(out)-4:], isize)
-	return out
-}
-
-func TestGzipSizeHint(t *testing.T) {
-	body := variedLog(500)
-	good := gzipBytes(t, body)
-	tests := []struct {
-		name string
-		data []byte
-		want int
-	}{
-		{"normal gzip", good, len(body)},
-		{"zero trailer", withTrailer(good, 0), 0},
-		{"trailer above max deflate ratio", withTrailer(good, uint32(maxDeflateRatio*len(good)+1)), 0},
-		{"trailer above 1GiB", withTrailer(good, 1<<30+1), 0},
-		{"shorter than 4 bytes", []byte{1, 2, 3}, 0},
-		{"empty file", nil, 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := gzipSizeHint(writeTemp(t, "x.log.gz", tt.data)); got != tt.want {
-				t.Errorf("gzipSizeHint = %d; want %d", got, tt.want)
-			}
-		})
-	}
-	if got := gzipSizeHint(filepath.Join(t.TempDir(), "missing.gz")); got != 0 {
-		t.Errorf("gzipSizeHint(missing) = %d; want 0", got)
-	}
-}
-
-func TestReadLogGzip(t *testing.T) {
-	body := variedLog(500)
-	tests := []struct {
-		name string
-		data []byte
-		want string
-	}{
-		{"hinted", gzipBytes(t, body), body},
-		{"multi-member", gzipBytes(t, "first\n", "second\n"), "first\nsecond\n"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := writeTemp(t, "x.log.gz", tt.data)
-			f, err := os.Open(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer f.Close()
-			zr, err := gzip.NewReader(f)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, err := readLog(zr, p)
-			if err != nil || string(got) != tt.want {
-				t.Errorf("readLog = %q, %v; want %q", got, err, tt.want)
-			}
-		})
-	}
-}
-
-// variedLog returns n distinct lines so the gzip ratio stays well under the
-// hint's maxDeflateRatio plausibility bound.
-func variedLog(n int) string {
-	var sb strings.Builder
-	for i := 0; i < n; i++ {
-		fmt.Fprintf(&sb, "%d: interface Gi0/%d changed state to %d\n", i*7919%1000003, i%48, i*31%97)
-	}
-	return sb.String()
 }
 
 func TestViewerSearchPreservesCommandFilterAndSupportsCancel(t *testing.T) {
@@ -788,9 +697,12 @@ func TestViewerSearchPreservesCommandFilterAndSupportsCancel(t *testing.T) {
 	// 2. Search output with "f" -> "hello" + Enter; timeline filter "cat" must remain intact.
 	v.handleKey('f')
 	v.handleSearchKey([]byte("hello"))
+	if v.cmdFilter != "cat" {
+		t.Errorf("command filter cmdFilter = %q during output search; want %q", v.cmdFilter, "cat")
+	}
 	v.handleSearchKey([]byte{'\r'})
-	if v.searchQuery != "cat" {
-		t.Errorf("command filter searchQuery = %q; want %q preserved after output search", v.searchQuery, "cat")
+	if v.cmdFilter != "cat" {
+		t.Errorf("command filter cmdFilter = %q; want %q preserved after output search", v.cmdFilter, "cat")
 	}
 	if v.outputQuery != "hello" || len(v.matchLines) != 1 {
 		t.Errorf("outputQuery = %q, matches = %v; want 'hello' with 1 match", v.outputQuery, v.matchLines)
@@ -808,8 +720,8 @@ func TestViewerSearchPreservesCommandFilterAndSupportsCancel(t *testing.T) {
 	v.handleKey('/')
 	v.handleSearchKey([]byte("zzz"))
 	v.handleSearchKey([]byte{27})
-	if v.searchQuery != "cat" || len(v.filteredIdx) != 1 {
-		t.Errorf("after Esc cancel on /: searchQuery = %q, filteredIdx = %v; want 'cat' restored", v.searchQuery, v.filteredIdx)
+	if v.cmdFilter != "cat" || len(v.filteredIdx) != 1 {
+		t.Errorf("after Esc cancel on /: cmdFilter = %q, filteredIdx = %v; want 'cat' restored", v.cmdFilter, v.filteredIdx)
 	}
 }
 
@@ -837,5 +749,33 @@ func TestViewerJumpAndPageNavigation(t *testing.T) {
 	v.handleKey('g')
 	if v.selected != 0 {
 		t.Fatalf("g on timeline: selected = %d; want 0", v.selected)
+	}
+}
+
+func TestLoadSessionErrorSaysOpeningFailedForMissingLog(t *testing.T) {
+	_, err := loadSession(filepath.Join(t.TempDir(), "missing.log"))
+	if err == nil || !strings.HasPrefix(err.Error(), "opening log file: ") {
+		t.Errorf("loadSession(missing) error = %v; want prefix %q", err, "opening log file: ")
+	}
+}
+
+func TestParseCommandMetaSeparatesInlineAndNextLineFormats(t *testing.T) {
+	tests := []struct {
+		meta       string
+		wantTS     string
+		wantCmd    string
+		wantInline bool
+	}{
+		{"# kuroko:cmd:2026-06-18T12:00:01+09:00|show ip route\r", "2026-06-18T12:00:01+09:00", "show ip route", true},
+		{"# kuroko:cmd:2026-06-18T12:00:01+09:00\r", "2026-06-18T12:00:01+09:00", "", false},
+	}
+	for _, tt := range tests {
+		ts, cmd, inline := parseCommandMeta([]byte(tt.meta))
+		if ts != tt.wantTS || cmd != tt.wantCmd || inline != tt.wantInline {
+			t.Errorf("parseCommandMeta(%q) = %q, %q, %v; want %q, %q, %v", tt.meta, ts, cmd, inline, tt.wantTS, tt.wantCmd, tt.wantInline)
+		}
+	}
+	if got := parseCommands([]byte("# kuroko:cmd:2026-06-18T12:00:01+09:00")); len(got) != 1 || got[0].Command != "" {
+		t.Errorf("metadata as last line without LF = %+v; want one command with empty text", got)
 	}
 }

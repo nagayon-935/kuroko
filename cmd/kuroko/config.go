@@ -7,13 +7,15 @@ import (
 	"github.com/nagayon-935/kuroko/internal/config"
 )
 
+const configUsage = "usage: kuroko config check\nShows effective settings and reports configuration issues.\n"
+
 func runConfig(args []string, logDir string, stdout, stderr io.Writer) int {
 	if isHelpFlag(args) {
 		fmt.Fprint(stderr, configUsage)
 		return 0
 	}
 	if len(args) != 1 || args[0] != "check" {
-		return fail(stderr, "usage: kuroko config check")
+		return fail(stderr, "%s", synopsis(configUsage))
 	}
 	return runConfigCheck(logDir, stdout, stderr)
 }

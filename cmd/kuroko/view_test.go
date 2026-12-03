@@ -3,7 +3,6 @@ package main
 import (
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -39,57 +38,6 @@ func TestRunViewFollowReportsErrors(t *testing.T) {
 	}
 }
 
-func TestSplitFollowFlag(t *testing.T) {
-	tests := []struct {
-		name       string
-		in, want   []string
-		wantFollow bool
-	}{
-		{"long", []string{"--follow", "--last"}, []string{"--last"}, true},
-		{"short after", []string{"a.log", "-f"}, []string{"a.log"}, true},
-		{"absent", []string{"a.log"}, []string{"a.log"}, false},
-		{"after delimiter", []string{"--", "-f"}, []string{"--", "-f"}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, follow := splitFollowFlag(tt.in)
-			if follow != tt.wantFollow || strings.Join(got, "|") != strings.Join(tt.want, "|") {
-				t.Fatalf("splitFollowFlag(%q) = %q, %v; want %q, %v", tt.in, got, follow, tt.want, tt.wantFollow)
-			}
-		})
-	}
-}
-
-func TestSplitLineFlag(t *testing.T) {
-	tests := []struct {
-		name      string
-		in        []string
-		wantRest  []string
-		wantLine  int
-		wantFound bool
-		wantErr   bool
-	}{
-		{"absent", []string{"--last"}, []string{"--last"}, 0, false, false},
-		{"separate value", []string{"--last", "--line", "42"}, []string{"--last"}, 42, true, false},
-		{"equals value", []string{"--line=7", "x.log"}, []string{"x.log"}, 7, true, false},
-		{"before and after the file", []string{"--line", "3", "x.log"}, []string{"x.log"}, 3, true, false},
-		{"negative value is parsed", []string{"--line=-1", "x.log"}, []string{"x.log"}, -1, true, false},
-		{"last one wins", []string{"--line=1", "--line", "2"}, nil, 2, true, false},
-		{"after the delimiter it is a file name", []string{"--", "--line"}, []string{"--", "--line"}, 0, false, false},
-		{"missing value", []string{"--line"}, nil, 0, false, true},
-		{"not a number", []string{"--line", "abc"}, nil, 0, false, true},
-		{"empty equals value", []string{"--line="}, nil, 0, false, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rest, line, found, err := splitLineFlag(tt.in)
-			if (err != nil) != tt.wantErr || line != tt.wantLine || found != tt.wantFound || strings.Join(rest, "|") != strings.Join(tt.wantRest, "|") {
-				t.Fatalf("splitLineFlag(%q) = %q, %d, %v, %v", tt.in, rest, line, found, err)
-			}
-		})
-	}
-}
-
 func TestViewLine(t *testing.T) {
 	logDir := isolate(t)
 	path := writeTestLog(t, logDir, "ssh/a/20260101_000000_ssh_a.log", "one\ntwo\nthree\n")
@@ -120,7 +68,7 @@ func TestViewLine(t *testing.T) {
 	})
 	t.Run("bad values are errors", func(t *testing.T) {
 		l := stubOpeners(t, true)
-		for _, args := range [][]string{{"view", "--line", "x", path}, {"view", path, "--line"}} {
+		for _, args := range [][]string{{"view", "--line", "x", path}, {"view", path, "--line"}, {"view", "--follow", "--line"}} {
 			if code, _, _ := runCLI(t, append([]string{"-d", logDir}, args...)...); code != 1 {
 				t.Errorf("run(%q) = %d; want 1", args, code)
 			}

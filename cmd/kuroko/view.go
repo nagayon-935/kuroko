@@ -2,10 +2,9 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
-	"strconv"
-	"strings"
 
 	"github.com/nagayon-935/kuroko/internal/viewer"
 )
@@ -18,22 +17,45 @@ const viewUsage = "usage: kuroko view [--follow | --line N] (--last | <logfile>)
 // a failure of the viewer itself comes back with inViewer true ("viewer
 // error").
 func runView(args []string, logDir string, stdout, stderr io.Writer) (inViewer bool, err error) {
-	if isHelpFlag(args) {
-		fmt.Fprint(stderr, viewUsage)
-		return false, nil
-	}
-	viewArgs, following := splitFollowFlag(args)
-	if following {
-		if _, _, hasLine, _ := splitLineFlag(viewArgs); hasLine {
-			return false, errors.New("--line cannot be combined with --follow")
-		}
-		return false, runFollow(viewArgs, logDir, stdout)
-	}
-	viewArgs, line, hasLine, err := splitLineFlag(viewArgs)
+	fs := flag.NewFlagSet("view", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprint(stderr, viewUsage) }
+	var follow, last bool
+	var line int
+	fs.BoolVar(&follow, "follow", false, "")
+	fs.BoolVar(&follow, "f", false, "")
+	fs.BoolVar(&last, "last", false, "")
+	fs.IntVar(&line, "line", 0, "")
+
+	flagArgs, posArgs, err := splitFlags(fs, args)
 	if err != nil {
 		return false, err
 	}
-	path, err := resolveLogArgument(viewArgs, logDir)
+	if err := fs.Parse(flagArgs); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return false, nil
+		}
+		return false, err
+	}
+	var hasLine bool
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "line" {
+			hasLine = true
+		}
+	})
+	if follow && hasLine {
+		return false, errors.New("--line cannot be combined with --follow")
+	}
+	if last {
+		if len(posArgs) != 0 {
+			return false, errors.New("use either --last or a log file, not both")
+		}
+		posArgs = []string{"--last"}
+	}
+	if follow {
+		return false, runFollow(posArgs, logDir, stdout)
+	}
+	path, err := resolveLogArgument(posArgs, logDir)
 	if err != nil {
 		return false, err
 	}
@@ -41,53 +63,4 @@ func runView(args []string, logDir string, stdout, stderr io.Writer) (inViewer b
 		return true, openAtLine(path, line)
 	}
 	return true, viewer.Run(path)
-}
-
-// splitFollowFlag removes every --follow/-f argument (before a "--"
-// delimiter) and reports whether one was present. The remaining arguments are
-// passed unchanged to resolveLogArgument, so view semantics stay the same.
-func splitFollowFlag(args []string) (rest []string, found bool) {
-	for i, arg := range args {
-		if arg == "--" {
-			return append(rest, args[i:]...), found
-		}
-		if arg == "--follow" || arg == "-f" {
-			found = true
-			continue
-		}
-		rest = append(rest, arg)
-	}
-	return rest, found
-}
-
-// splitLineFlag removes a --line N / --line=N argument (before a "--"
-// delimiter) and returns its value. The remaining arguments are passed
-// unchanged to resolveLogArgument. If --line is repeated the last one wins.
-func splitLineFlag(args []string) (rest []string, line int, found bool, err error) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return append(rest, args[i:]...), line, found, nil
-		}
-		var value string
-		switch {
-		case arg == "--line":
-			if i+1 >= len(args) {
-				return nil, 0, false, fmt.Errorf("--line requires a line number")
-			}
-			i++
-			value = args[i]
-		case strings.HasPrefix(arg, "--line="):
-			value = strings.TrimPrefix(arg, "--line=")
-		default:
-			rest = append(rest, arg)
-			continue
-		}
-		n, perr := strconv.Atoi(value)
-		if perr != nil {
-			return nil, 0, false, fmt.Errorf("--line needs a line number, got %q", value)
-		}
-		line, found = n, true
-	}
-	return rest, line, found, nil
 }

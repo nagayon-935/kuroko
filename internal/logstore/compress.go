@@ -71,10 +71,6 @@ func summaryCommentFromFile(srcFile *os.File) string {
 	return fmt.Sprintf("%s%s%s%d", summaryCommentPrefix, s.Ended.Format(time.RFC3339Nano), summaryCommentExit, *s.ExitCode)
 }
 
-func compressStream(dst io.Writer, src io.Reader) error {
-	return compressStreamWithComment(dst, src, "")
-}
-
 func compressStreamWithComment(dst io.Writer, src io.Reader, comment string) error {
 	zw := gzip.NewWriter(dst)
 	zw.Comment = comment

@@ -100,14 +100,13 @@ func oldMatches(lines []string, query string) []int {
 
 func checkParse(t testing.TB, data []byte) {
 	t.Helper()
-	v := &Viewer{logData: data}
-	v.parseMetadata()
+	got := parseCommands(data)
 	want := oldParseMetadata(data)
-	if len(v.allCmds) == 0 && len(want) == 0 {
+	if len(got) == 0 && len(want) == 0 {
 		return
 	}
-	if !reflect.DeepEqual(v.allCmds, want) {
-		t.Fatalf("parseMetadata mismatch for %q:\n got %+v\nwant %+v", trunc(data), v.allCmds, want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("parseCommands mismatch for %q:\n got %+v\nwant %+v", trunc(data), got, want)
 	}
 }
 
@@ -304,8 +303,7 @@ func BenchmarkParseMetadata(b *testing.B) {
 	data := benchData()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		v := &Viewer{logData: data}
-		v.parseMetadata()
+		parseCommands(data)
 	}
 }
 

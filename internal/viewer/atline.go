@@ -3,6 +3,7 @@ package viewer
 import (
 	"bytes"
 	"fmt"
+	"slices"
 
 	"github.com/nagayon-935/kuroko/internal/logstore"
 )
@@ -38,11 +39,8 @@ func (v *Viewer) focusRawLine(line int) error {
 	if err != nil {
 		return err
 	}
-	for i, idx := range v.filteredIdx {
-		if idx == cmdIdx {
-			v.selected = i
-			break
-		}
+	if i := slices.Index(v.filteredIdx, cmdIdx); i >= 0 {
+		v.selected = i
 	}
 	v.updateOutput()
 	if len(v.currentOutputLines) > 0 {

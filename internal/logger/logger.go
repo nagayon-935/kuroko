@@ -135,14 +135,17 @@ func (l *Logger) Write(p []byte) (int, error) {
 
 	// Flush even after a failed write so rows that did reach the buffer are
 	// not held back; the first error wins.
-	err := l.writeFiltered(data)
-	if ferr := l.buf.Flush(); err == nil {
-		err = ferr
+	return len(p), l.flushLocked(l.writeFiltered(data))
+}
+
+func (l *Logger) flushLocked(opErr error) error {
+	if ferr := l.buf.Flush(); opErr == nil {
+		opErr = ferr
 	}
-	if err != nil && l.writeErr == nil {
-		l.writeErr = err
+	if opErr != nil && l.writeErr == nil {
+		l.writeErr = opErr
 	}
-	return len(p), err
+	return opErr
 }
 
 // writeFiltered handles alternate-screen suppression.
@@ -153,7 +156,7 @@ func (l *Logger) Write(p []byte) (int, error) {
 func (l *Logger) writeFiltered(data []byte) error {
 	for len(data) > 0 {
 		if !l.altScreen {
-			idx, n := indexAny(data, enterAltScreen)
+			idx, n := indexAltScreen(data, true)
 			if idx < 0 {
 				return l.feedNormalized(data)
 			}
@@ -164,7 +167,7 @@ func (l *Logger) writeFiltered(data []byte) error {
 			l.altScreen = true
 			data = data[idx+n:]
 		} else {
-			idx, n := indexAny(data, exitAltScreen)
+			idx, n := indexAltScreen(data, false)
 			if idx < 0 {
 				if l.logAltScreen {
 					return l.feedNormalized(data)
@@ -260,13 +263,7 @@ func (l *Logger) SetScreenRows(rows int) {
 	if l.closed {
 		return
 	}
-	err := l.term.rows.setLimit(rows)
-	if ferr := l.buf.Flush(); err == nil {
-		err = ferr
-	}
-	if err != nil && l.writeErr == nil {
-		l.writeErr = err
-	}
+	_ = l.flushLocked(l.term.rows.setLimit(rows))
 }
 
 // InAltScreen returns true if a full-screen application (like vim) is active.

@@ -20,10 +20,7 @@ func LogSubdirFor(command, target string) string {
 	kind := safeComponent(command)
 	switch command {
 	case "ssh":
-		if i := strings.LastIndex(target, "@"); i >= 0 {
-			target = target[i+1:]
-		}
-		return filepath.Join(kind, safeComponent(target))
+		return filepath.Join(kind, safeComponent(StripUser(target)))
 	case "screen":
 		return filepath.Join(kind, safeComponent(filepath.Base(target)))
 	default:

@@ -7,11 +7,12 @@ import (
 	"io"
 	"os"
 
-	"github.com/nagayon-935/kuroko/internal/config"
 	"github.com/nagayon-935/kuroko/internal/logstore"
 	"github.com/nagayon-935/kuroko/internal/migration"
 	"github.com/nagayon-935/kuroko/internal/viewer"
 )
+
+const logsUsage = "usage: kuroko logs [--info]\nWithout --info, opens the interactive log selector.\n  --info  show storage root, counts, sizes and groups\n"
 
 func runLogs(args []string, logDir string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
@@ -25,17 +26,19 @@ func runLogs(args []string, logDir string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("usage: kuroko logs [--info]")
+		return fmt.Errorf("%s", synopsis(logsUsage))
 	}
-	cfg, err := config.Resolve(config.Options{LogDir: logDir})
+	dir, err := resolveLogDir(logDir)
 	if err != nil {
 		return err
 	}
 	if *info {
-		return logstore.WriteInfo(stdout, cfg.LogDir)
+		return logstore.WriteInfo(stdout, dir)
 	}
-	return viewer.RunSelector(cfg)
+	return viewer.RunSelector(dir)
 }
+
+const migrateUsage = "usage: kuroko migrate [--from /absolute/log/directory]\nCopies legacy logs and config to ~/.kuroko, verifies SHA-256 checksums, then removes verified sources.\n"
 
 func runMigration(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
@@ -49,7 +52,7 @@ func runMigration(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("usage: kuroko migrate [--from /absolute/log/directory]")
+		return fmt.Errorf("%s", synopsis(migrateUsage))
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

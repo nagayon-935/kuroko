@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -17,10 +18,6 @@ import (
 
 // DefaultInterval is how often the file is polled for appended bytes.
 const DefaultInterval = 200 * time.Millisecond
-
-// tailWindow bounds how much of the stream is retained for footer detection.
-// The footer is three short lines; this matches logstore's metadata window.
-const tailWindow = 8192
 
 // Options tunes Follow.
 type Options struct {
@@ -83,34 +80,17 @@ type drainer struct {
 	f     *os.File
 	w     io.Writer
 	buf   []byte
-	tail  []byte // last tailWindow bytes, for footer detection
+	tail  []byte // last logstore.MetadataWindow bytes, for footer detection
 	total int64  // bytes read so far
 }
 
 // drain copies bytes to EOF. It stops early, without error, when ctx is
 // cancelled; callers check ctx.Err() afterwards.
 func (d *drainer) drain() error {
-	for d.ctx.Err() == nil {
-		n, rerr := d.f.Read(d.buf)
-		if n > 0 {
-			written, werr := d.w.Write(d.buf[:n])
-			if werr != nil {
-				return fmt.Errorf("writing output: %w", werr)
-			}
-			if written != n {
-				return fmt.Errorf("writing output: %w", io.ErrShortWrite)
-			}
-			d.total += int64(n)
-			d.tail = appendTail(d.tail, d.buf[:n])
-		}
-		if rerr == io.EOF {
-			return nil
-		}
-		if rerr != nil {
-			return fmt.Errorf("reading log: %w", rerr)
-		}
-	}
-	return nil
+	return streamChunks(d.ctx, d.f, d.w, d.buf, "reading log", "writing output", func(chunk []byte) {
+		d.total += int64(len(chunk))
+		d.tail = logstore.AppendTail(d.tail, chunk)
+	})
 }
 
 // footerComplete reports whether the stream ends with a whole footer. The
@@ -133,28 +113,12 @@ func (d *drainer) gone(path string) (bool, error) {
 	}
 	pi, err := os.Stat(path)
 	switch {
-	case errors.Is(err, os.ErrNotExist) || (err == nil && !os.SameFile(fi, pi)):
+	case errors.Is(err, fs.ErrNotExist) || (err == nil && !os.SameFile(fi, pi)):
 		return true, d.drain()
 	case err != nil:
 		return false, fmt.Errorf("checking log path: %w", err)
 	}
 	return false, nil
-}
-
-// appendTail appends p to tail, keeping only the last tailWindow bytes without
-// growing past tailWindow capacity on large reads.
-func appendTail(tail, p []byte) []byte {
-	if len(p) >= tailWindow {
-		if cap(tail) < tailWindow {
-			tail = make([]byte, 0, tailWindow)
-		}
-		return append(tail[:0], p[len(p)-tailWindow:]...)
-	}
-	if excess := len(tail) + len(p) - tailWindow; excess > 0 {
-		copy(tail, tail[excess:])
-		tail = tail[:len(tail)-excess]
-	}
-	return append(tail, p...)
 }
 
 // copyAll streams a complete (gzip) log to w in chunks, stopping early and
@@ -166,23 +130,30 @@ func copyAll(ctx context.Context, path string, w io.Writer) error {
 		return fmt.Errorf("opening log: %w", err)
 	}
 	defer r.Close()
-	buf := make([]byte, 32*1024)
+	return streamChunks(ctx, r, w, make([]byte, 32*1024), "copying log", "copying log", nil)
+}
+
+func streamChunks(ctx context.Context, r io.Reader, w io.Writer, buf []byte, readOp, writeOp string, onChunk func([]byte)) error {
 	for ctx.Err() == nil {
 		n, rerr := r.Read(buf)
 		if n > 0 {
-			written, err := w.Write(buf[:n])
-			if err != nil {
-				return fmt.Errorf("copying log: %w", err)
+			chunk := buf[:n]
+			written, werr := w.Write(chunk)
+			if werr != nil {
+				return fmt.Errorf("%s: %w", writeOp, werr)
 			}
 			if written != n {
-				return fmt.Errorf("copying log: %w", io.ErrShortWrite)
+				return fmt.Errorf("%s: %w", writeOp, io.ErrShortWrite)
+			}
+			if onChunk != nil {
+				onChunk(chunk)
 			}
 		}
 		if rerr == io.EOF {
 			return nil
 		}
 		if rerr != nil {
-			return fmt.Errorf("copying log: %w", rerr)
+			return fmt.Errorf("%s: %w", readOp, rerr)
 		}
 	}
 	return nil

@@ -1,6 +1,10 @@
 package tui
 
-import "testing"
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
 
 func TestFollowSelection(t *testing.T) {
 	tests := []struct {
@@ -88,5 +92,54 @@ func TestMarkKeepsTheMarkAroundNestedHighlights(t *testing.T) {
 	want := "\x1b[1;37;44mab\x1b[30;43mcd\x1b[0m\x1b[1;37;44mef\x1b[0m"
 	if got != want {
 		t.Fatalf("Mark() = %q; want %q", got, want)
+	}
+}
+
+func TestBodyHeightAndBodyClickIndex(t *testing.T) {
+	if got := BodyHeight(24); got != 21 {
+		t.Errorf("BodyHeight(24) = %d; want 21", got)
+	}
+	if got := BodyHeight(2); got != 1 {
+		t.Errorf("BodyHeight(2) = %d; want 1", got)
+	}
+	if got := BodyClickIndex(2, 0, 10); got != -1 {
+		t.Errorf("BodyClickIndex(2) = %d; want -1 (header/spacer)", got)
+	}
+	if got := BodyClickIndex(3, 5, 10); got != 5 {
+		t.Errorf("BodyClickIndex(3, 5, 10) = %d; want 5", got)
+	}
+	if got := BodyClickIndex(8, 5, 10); got != -1 {
+		t.Errorf("BodyClickIndex(8, 5, 10) = %d; want -1 (past count)", got)
+	}
+}
+
+func TestFormatListRow(t *testing.T) {
+	unselected := FormatListRow("item", 8, false)
+	if unselected != "  item  " {
+		t.Errorf("FormatListRow unselected = %q; want %q", unselected, "  item  ")
+	}
+	selected := FormatListRow("item", 8, true)
+	if selected != Inverse("> item  ") {
+		t.Errorf("FormatListRow selected = %q; want %q", selected, Inverse("> item  "))
+	}
+}
+
+func TestWriteFrame(t *testing.T) {
+	var buf bytes.Buffer
+	WriteFrame(&buf, 10, 5, "HDR", "FTR", func(r int) string {
+		if r == 0 {
+			return "row0      "
+		}
+		return strings.Repeat(" ", 10)
+	})
+	got := buf.String()
+	if !strings.HasPrefix(got, Home+Inverse("HDR       ")+ClearEOL+"\r\n"+ClearEOL+"\r\n") {
+		t.Fatalf("WriteFrame header/spacer mismatch: %q", got)
+	}
+	if !strings.Contains(got, "row0      "+ClearEOL+"\r\n") {
+		t.Fatalf("WriteFrame body mismatch: %q", got)
+	}
+	if !strings.HasSuffix(got, MoveToRow(5)+Inverse("FTR       ")+ClearEOL) {
+		t.Fatalf("WriteFrame footer mismatch: %q", got)
 	}
 }

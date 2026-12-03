@@ -9,43 +9,20 @@ import (
 )
 
 func (s *LogSelector) loop() error {
-	t, err := tui.Open()
-	if err != nil {
-		return err
-	}
-	defer t.Close()
-
-	for {
-		s.draw()
-
-		key, err := tui.ReadKey()
-		if err != nil {
-			return err
-		}
-		if len(key) == 0 {
-			continue
-		}
-
+	return tui.Run(s.draw, func(t *tui.Terminal, key []byte) (bool, error) {
 		s.statusMessage = ""
-		var quit bool
 		if m, ok := tui.ParseMouse(key); ok {
-			if err := s.handleMouse(t, m); err != nil {
-				return err
-			}
-		} else if s.inSearch {
-			quit = s.handleSearchKey(key)
-		} else if len(key) == 1 {
-			quit, err = s.handleKey(t, key[0])
-			if err != nil {
-				return err
-			}
-		} else {
-			s.handleEscapeKey(key)
+			return false, s.handleMouse(t, m)
 		}
-		if quit {
-			return nil
+		if s.inSearch {
+			return s.handleSearchKey(key), nil
 		}
-	}
+		if len(key) == 1 {
+			return s.handleKey(t, key[0])
+		}
+		s.handleEscapeKey(key)
+		return false, nil
+	})
 }
 
 func (s *LogSelector) handleMouse(t *tui.Terminal, m tui.Mouse) error {
@@ -58,7 +35,7 @@ func (s *LogSelector) handleMouse(t *tui.Terminal, m tui.Mouse) error {
 		if m.Release {
 			return nil
 		}
-		if idx := tui.ClickRowToIndex(m.Y-3, s.listScroll, len(s.filtered)); idx >= 0 {
+		if idx := tui.BodyClickIndex(m.Y, s.listScroll, len(s.filtered)); idx >= 0 {
 			if idx == s.selected {
 				return s.openSelected(t)
 			}
@@ -91,23 +68,15 @@ func (s *LogSelector) handleSearchKey(key []byte) (quit bool) {
 // handleKey applies a single-byte key in normal mode and reports whether
 // the selector should quit.
 func (s *LogSelector) handleKey(t *tui.Terminal, b byte) (quit bool, err error) {
-	switch b {
-	case 'q', tui.KeyEsc, tui.KeyCtrlC:
+	key := []byte{b}
+	if tui.IsQuitKey(key) {
 		return true, nil
-	case 'j': // Down
-		s.moveSelection(1)
-	case 'k': // Up
-		s.moveSelection(-1)
-	case 'g': // Top
-		s.selected = 0
-	case 'G': // Bottom
-		if len(s.filtered) > 0 {
-			s.selected = len(s.filtered) - 1
-		}
-	case tui.KeyCtrlD:
-		s.moveSelection(s.bodyHeight())
-	case tui.KeyCtrlU:
-		s.moveSelection(-s.bodyHeight())
+	}
+	if nav, ok := tui.ParseNav(key); ok {
+		s.selected = tui.StepIndex(s.selected, len(s.filtered), s.bodyHeight(), nav)
+		return false, nil
+	}
+	switch b {
 	case 's': // Toggle sort order
 		s.toggleSort()
 	case '/': // Filter mode
@@ -123,27 +92,8 @@ func (s *LogSelector) handleKey(t *tui.Terminal, b byte) (quit bool, err error) 
 
 // handleEscapeKey applies arrow, Home/End, and PageUp/PageDown keys.
 func (s *LogSelector) handleEscapeKey(key []byte) {
-	if tui.IsHomeKey(key) {
-		s.selected = 0
-		return
-	}
-	if tui.IsEndKey(key) {
-		if len(s.filtered) > 0 {
-			s.selected = len(s.filtered) - 1
-		}
-		return
-	}
-	if dir := tui.PageDir(key); dir != 0 {
-		s.moveSelection(dir * s.bodyHeight())
-		return
-	}
-	if c, ok := tui.CSIKey(key); ok {
-		switch c {
-		case 'A': // Up
-			s.moveSelection(-1)
-		case 'B': // Down
-			s.moveSelection(1)
-		}
+	if nav, ok := tui.ParseNav(key); ok {
+		s.selected = tui.StepIndex(s.selected, len(s.filtered), s.bodyHeight(), nav)
 	}
 }
 

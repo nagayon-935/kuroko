@@ -4,6 +4,7 @@
 package completion
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,7 +57,7 @@ func Candidates(ctx []string, cfg *config.Config, home string) []string {
 
 	switch p.sub {
 	case "":
-		return append(append([]string{}, subcommands...), globalFlags...)
+		return slices.Concat(subcommands, globalFlags)
 	case "view":
 		return viewCandidates(p.args, logDir)
 	case "grep":
@@ -82,7 +83,7 @@ func Candidates(ctx []string, cfg *config.Config, home string) []string {
 		if len(p.args) > 0 {
 			return nil
 		}
-		return append([]string{}, shells...)
+		return slices.Clone(shells)
 	default:
 		if builtins[p.sub] {
 			return nil // help/__complete take no completable arguments
@@ -132,17 +133,29 @@ func parseContext(ctx []string) parsedContext {
 		case logDirFlagNames[name] && hasValue:
 			p.logDirOverride = value
 		case logDirFlagNames[name]:
-			if i+1 < len(ctx) && ctx[i+1] == "=" {
-				i++
-			}
-			if i+1 < len(ctx) {
-				p.logDirOverride = ctx[i+1]
-				i++
+			if val, next, ok := consumeFlagValue(ctx, i); ok {
+				p.logDirOverride = val
+				i = next
+			} else {
+				i = next
 			}
 		}
 	}
 
 	return p
+}
+
+// consumeFlagValue advances past a flag's separate value token in args[i+1:],
+// skipping a standalone "=" produced by bash's COMP_WORDBREAKS splitting.
+// ok is false when no value token follows in args.
+func consumeFlagValue(args []string, i int) (value string, nextIdx int, ok bool) {
+	if i+1 < len(args) && args[i+1] == "=" {
+		i++
+	}
+	if i+1 >= len(args) {
+		return "", i, false
+	}
+	return args[i+1], i + 1, true
 }
 
 // withSub records ctx[i] as the subcommand and the remainder as its args.
@@ -188,13 +201,10 @@ func exportCandidates(args []string, logDir string) []string {
 					hasOutput = true
 				}
 				if !hasValue {
-					if i+1 < len(args) && args[i+1] == "=" {
-						i++
-					}
-					if i+1 == len(args) {
+					var ok bool
+					if _, i, ok = consumeFlagValue(args, i); !ok {
 						return nil
 					}
-					i++
 				}
 			default:
 				return nil

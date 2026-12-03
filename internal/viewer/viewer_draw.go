@@ -1,7 +1,6 @@
 package viewer
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,10 +29,6 @@ func paneWidths(width int) (left, right int) {
 func (v *Viewer) draw() {
 	v.width, v.height = tui.Size()
 
-	// Move cursor to home (don't clear screen to prevent flickering)
-	var out bytes.Buffer
-	out.WriteString(tui.Home)
-
 	// Left pane: 35% of width, min 30 chars
 	leftWidth, rightWidth := paneWidths(v.width)
 	bodyHeight := v.bodyHeight()
@@ -43,24 +38,14 @@ func (v *Viewer) draw() {
 	}
 	v.timelineScroll = tui.FollowSelection(v.selected, v.timelineScroll, bodyHeight)
 
-	out.WriteString(tui.Inverse(textwidth.Fit(v.headerText(), v.width)) + tui.ClearEOL + "\r\n")
-	// Empty line between header and body
-	out.WriteString(tui.ClearEOL + "\r\n")
-
 	// Middle border is highlighted while the output pane is active
 	border := "|"
 	if v.activePane == PaneOutput {
 		border = tui.Yellow("|")
 	}
-	for r := 0; r < bodyHeight; r++ {
-		out.WriteString(v.timelineCell(r, leftWidth) + border + v.outputCell(r, rightWidth) + tui.ClearEOL + "\r\n")
-	}
-
-	// Move cursor explicitly to the bottom line for footer to prevent screen scrolling
-	out.WriteString(tui.MoveToRow(v.height))
-	out.WriteString(tui.Inverse(textwidth.Fit(v.footerText(), v.width)) + tui.ClearEOL)
-
-	os.Stdout.Write(out.Bytes())
+	tui.WriteFrame(os.Stdout, v.width, v.height, v.headerText(), v.footerText(), func(r int) string {
+		return v.timelineCell(r, leftWidth) + border + v.outputCell(r, rightWidth)
+	})
 }
 
 // headerText names the file and marks the active pane.
@@ -87,23 +72,13 @@ func (v *Viewer) timelineCell(r, width int) string {
 		ts = t.Format("15:04:05")
 	}
 
-	indicator := "  "
-	if timelineRow == v.selected {
-		indicator = "> "
-	}
-
 	var text string
 	if cmd.WholeSession {
-		text = indicator + "[Session] Entire session"
+		text = "[Session] Entire session"
 	} else {
-		text = fmt.Sprintf("%s[%s] %d. %s", indicator, ts, cmdIdx, tui.Plain(cmd.Command))
+		text = fmt.Sprintf("[%s] %d. %s", ts, cmdIdx, tui.Plain(cmd.Command))
 	}
-	text = textwidth.Fit(text, width)
-
-	if timelineRow == v.selected {
-		text = tui.Inverse(text)
-	}
-	return text
+	return tui.FormatListRow(text, width, timelineRow == v.selected)
 }
 
 // outputCell renders body row r of the output pane, exactly width columns
@@ -132,9 +107,9 @@ func (v *Viewer) footerText() string {
 	}
 	if v.inSearch {
 		if v.searchMode == SearchCommands {
-			return fmt.Sprintf(" Search commands (Enter to confirm): %s_", tui.Plain(v.searchQuery))
+			return fmt.Sprintf(" Search commands (Enter to confirm): %s_", tui.Plain(v.prompt))
 		}
-		return fmt.Sprintf(" Find in output (Enter to confirm): %s_", tui.Plain(v.searchQuery))
+		return fmt.Sprintf(" Find in output (Enter to confirm): %s_", tui.Plain(v.prompt))
 	}
 	if v.activePane == PaneTimeline {
 		return " [e]: Export  [Tab]: Pane  [j/k]: Move  [/]: Search Cmd  [f]: Find  [q]: Quit"

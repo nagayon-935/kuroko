@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/creack/pty"
 	"golang.org/x/term"
@@ -158,5 +159,64 @@ func TestReadKeyReturnsOneRead(t *testing.T) {
 	w.Close()
 	if _, err := ReadKey(); err == nil {
 		t.Error("ReadKey after writer closed succeeded; want EOF")
+	}
+}
+
+func TestRunLoopDrawsAndStopsOnQuit(t *testing.T) {
+	ptmx, tty := func() (*os.File, *os.File) {
+		ptmx, tty, err := pty.Open()
+		if err != nil {
+			t.Skip("pty.Open() unavailable:", err)
+		}
+		t.Cleanup(func() {
+			tty.Close()
+			ptmx.Close()
+		})
+		return ptmx, tty
+	}()
+	devnull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { devnull.Close() })
+	origStdin, origStdout := os.Stdin, os.Stdout
+	os.Stdin, os.Stdout = tty, devnull
+	t.Cleanup(func() { os.Stdin, os.Stdout = origStdin, origStdout })
+
+	draws := 0
+	drawn := make(chan struct{}, 4)
+	var seen []string
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- Run(func() {
+			draws++
+			select {
+			case drawn <- struct{}{}:
+			default:
+			}
+		}, func(_ *Terminal, key []byte) (bool, error) {
+			seen = append(seen, string(key))
+			if IsQuitKey(key) {
+				return true, nil
+			}
+			return false, nil
+		})
+	}()
+
+	<-drawn
+	_, _ = ptmx.Write([]byte("j"))
+	<-drawn
+	_, _ = ptmx.Write([]byte("q"))
+
+	select {
+	case err = <-errCh:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not exit on quit key")
+	}
+	if draws < 2 || len(seen) < 2 || seen[len(seen)-1] != "q" {
+		t.Errorf("draws=%d seen=%v", draws, seen)
 	}
 }
