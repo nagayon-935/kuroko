@@ -1,8 +1,14 @@
-# kuroko
+<p align="center">
+  <img src="assets/icon.png" alt="kuroko" width="128" height="128">
+</p>
 
-[![CI](https://github.com/nagayon-935/kuroko/actions/workflows/ci.yml/badge.svg)](https://github.com/nagayon-935/kuroko/actions/workflows/ci.yml)
-[![Coverage Status](https://coveralls.io/repos/github/nagayon-935/kuroko/badge.svg?branch=main)](https://coveralls.io/github/nagayon-935/kuroko?branch=main)
-[![Release](https://img.shields.io/github/v/release/nagayon-935/kuroko)](https://github.com/nagayon-935/kuroko/releases)
+<h1 align="center">kuroko</h1>
+
+<p align="center">
+  <a href="https://github.com/nagayon-935/kuroko/actions/workflows/ci.yml"><img src="https://github.com/nagayon-935/kuroko/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://coveralls.io/github/nagayon-935/kuroko?branch=main"><img src="https://coveralls.io/repos/github/nagayon-935/kuroko/badge.svg?branch=main" alt="Coverage Status"></a>
+  <a href="https://github.com/nagayon-935/kuroko/releases"><img src="https://img.shields.io/github/v/release/nagayon-935/kuroko" alt="Release"></a>
+</p>
 
 **kuroko** は、SSH 接続やシリアルコンソール、シェルでの作業をテキストログに残す CLI ツールです。
 普段のコマンドの先頭に `kuroko` を付けると、端末を操作しながら出力を記録できます。
