@@ -36,7 +36,7 @@ var shells = []string{"bash", "zsh", "fish"}
 // non-flag word is a command for kuroko to wrap.
 var builtins = map[string]bool{
 	"logs": true, "view": true, "export": true, "migrate": true, "grep": true,
-	"config": true, "help": true, "completion": true, "__complete": true,
+	"config": true, "help": true, "completion": true, "__complete": true, "__hook-run": true,
 }
 
 // Candidates returns the completion candidates for the word currently being
@@ -86,7 +86,7 @@ func Candidates(ctx []string, cfg *config.Config, home string) []string {
 		return slices.Clone(shells)
 	default:
 		if builtins[p.sub] {
-			return nil // help/__complete take no completable arguments
+			return nil // help and the private commands take no completable arguments
 		}
 		return wrappedCandidates(p.sub, p.args, home)
 	}

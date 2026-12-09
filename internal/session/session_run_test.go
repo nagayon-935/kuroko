@@ -181,7 +181,7 @@ exit 7`
 					Rotation:        config.RotationConfig{Enabled: true, MaxAgeDays: 1},
 				},
 				Hooks: config.HooksConfig{PostSession: config.PostSessionHook{
-					Command: []string{"sh", "-c", script}, Mode: "async",
+					Command: []string{"sh", "-c", script}, Mode: "sync",
 				}},
 			}
 			s, err := New(cfg, []string{"sh", "-c", "exit 17"}, "INC-7")
@@ -289,5 +289,46 @@ func TestInterruptDuringPostSessionHook(t *testing.T) {
 	var result hook.Result
 	if err := json.Unmarshal(data, &result); err != nil || !result.Canceled || result.TimedOut {
 		t.Fatalf("expected canceled hook record, got %s, err=%v", data, err)
+	}
+}
+
+func TestRunReportsFailedHooksOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := config.PathsForHome(home).Directory
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	failed := filepath.Join(dir, "hooks.failed")
+	if err := os.WriteFile(failed, []byte("t1 s1 1\nt2 s2 timeout\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	capture, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stderr
+	os.Stderr = capture
+	t.Cleanup(func() { os.Stderr = original; capture.Close() })
+
+	for range 2 {
+		s, err := New(&config.Config{LogDir: t.TempDir()}, []string{"sh", "-c", "exit 0"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, err := os.ReadFile(capture.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(out), "2 post_session hook(s) failed since last run"); n != 1 {
+		t.Errorf("notice printed %d times; want 1\n%s", n, out)
+	}
+	if _, err := os.Stat(failed); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("hooks.failed should be removed, got %v", err)
 	}
 }

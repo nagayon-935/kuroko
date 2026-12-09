@@ -11,6 +11,7 @@ import (
 	"github.com/nagayon-935/kuroko/internal/completion"
 	"github.com/nagayon-935/kuroko/internal/config"
 	"github.com/nagayon-935/kuroko/internal/console"
+	"github.com/nagayon-935/kuroko/internal/hook"
 	"github.com/nagayon-935/kuroko/internal/launcher"
 	"github.com/nagayon-935/kuroko/internal/session"
 	"github.com/nagayon-935/kuroko/internal/sessionmeta"
@@ -191,6 +192,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "completion":
 		if err := runCompletion(rest[1:], stdout, stderr); err != nil {
 			return fail(stderr, "completion error: %v", err)
+		}
+		return 0
+	case "__hook-run":
+		if err := hook.Supervise(rest[1:]); err != nil {
+			return fail(stderr, "hook supervisor: %v", err)
 		}
 		return 0
 	case "__complete":

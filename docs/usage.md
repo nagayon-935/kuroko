@@ -92,8 +92,8 @@ PROMPT=$'%{\e]133;A\a%}'"$PROMPT"$'%{\e]133;B\a%}'
 | `notifier.include_args` | `bool` | `false` | 通知にコマンド引数と接続先ログインユーザーを含めるかどうか。`KUROKO_NOTIFIER_INCLUDE_ARGS` で上書き可能 |
 | `notifier.include_log` | `bool` | `false` | 終了通知にログ内容（Discord は添付、Slack は末尾抜粋）を含めるかどうか。`KUROKO_NOTIFIER_INCLUDE_LOG` で上書き可能 |
 | `hooks.post_session.command` | `string[]` | `[]` | 終了後に実行するコマンドと引数。空なら無効。先頭の要素には絶対パス・`~/` からのパス・`PATH` 上の実行ファイル名を指定できる |
-| `hooks.post_session.mode` | `string` | `"sync"` | `sync` ではフックの終了を待ってからローテーションに進む |
-| `hooks.post_session.timeout_sec` | `int` | `30` | 待ち時間の上限（秒）。`0` は既定値。超過時はプロセスグループに SIGTERM を送り、5 秒後も残っていれば SIGKILL で停止する |
+| `hooks.post_session.mode` | `string` | `"sync"` | `sync` はフックの終了を待ってからローテーションに進む。`async` は kuroko の終了を待たずバックグラウンドで実行する |
+| `hooks.post_session.timeout_sec` | `int` | `30`（`async` は `600`） | 実行時間の上限（秒）。`0` は既定値。超過時はプロセスグループに SIGTERM を送り、5 秒後も残っていれば SIGKILL で停止する |
 
 ### 保存先と保管
 
@@ -194,11 +194,25 @@ cp "$KUROKO_LOG_PATH" "$dest/$KUROKO_SESSION_ID-${KUROKO_LOG_PATH##*/}"
 | `KUROKO_EXIT_CODE` | ラップしたコマンドの終了コード |
 | `KUROKO_LOG_INCOMPLETE` | ログの書き込みまたはクローズに失敗したら `1`、正常なら `0` |
 | `KUROKO_DURATION_SEC` | セッションの所要時間（秒） |
-| `KUROKO_HOOK_MODE` | `sync` |
+| `KUROKO_HOOK_MODE` | `sync` または `async` |
 
 フックの標準出力と標準エラーは端末に表示します。実行結果と出力末尾の 4 KiB は `~/.kuroko/hooks.log` に 1 回 1 行の JSON で記録します。フックが失敗すると警告が表示され、kuroko はラップしたコマンドの終了コードを返します。
 
 フックの実行中に `Ctrl+C` を押すと、フックのプロセスグループを停止し、実行結果に `"canceled": true` を記録します。
+
+### バックグラウンド実行（`async`）
+
+`"mode": "async"` を指定すると、kuroko はフックの完了を待たずに終了します。フックは端末から切り離した内部プロセス（`kuroko __hook-run`）が実行し、標準入出力は破棄されます。タイムアウトの既定は `sync` が 30 秒、`async` が 600 秒です（`timeout_sec` で変更できます）。結果は `sync` と同じく `~/.kuroko/hooks.log` に `"mode": "async"` で記録します。
+
+フック実行中のログはローテーションで削除されません。フックが終わると削除の対象に戻ります。
+
+バックグラウンドの失敗は、その場では見えません。失敗（終了コードが 0 以外、タイムアウト、中断、起動失敗）すると `~/.kuroko/hooks.failed` に 1 行追記します。次にセッションを開始したとき、次の警告を一度だけ表示してこのファイルを削除します。
+
+```
+[kuroko] 2 post_session hook(s) failed since last run → ~/.kuroko/hooks.log
+```
+
+`sync` でも、端末が閉じられて（SIGHUP で）セッションが終了した場合は、出力先が無いため自動的に `async` に切り替えて実行します。
 
 ## 旧ログと設定の移行
 

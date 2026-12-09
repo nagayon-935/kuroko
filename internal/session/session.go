@@ -71,6 +71,11 @@ func New(cfg *config.Config, args []string, caseID string) (*Session, error) {
 }
 
 func (s *Session) Run() (int, error) {
+	if dir, err := hook.Directory(); err == nil {
+		if err := hook.WarnFailures(dir); err != nil {
+			console.Warnf("reading hooks.failed: %v", err)
+		}
+	}
 	s.target = s.resolveTarget()
 	writeBannerFor(os.Stderr, s.args, s.target, s.cfg)
 
@@ -132,26 +137,34 @@ func (s *Session) runPostSession(logPath string, exitCode int, duration time.Dur
 	if len(h.Command) == 0 || h.TimeoutSec < 0 {
 		return
 	}
-	switch h.Mode {
-	case "", "sync", "async":
-		// TODO(phase 3): dispatch async to the supervisor. For now the
-		// actual execution mode in both the environment and result is sync.
-	default:
+	h.Mode = postSessionMode(h.Mode, s.signalExit.Load())
+	if h.Mode != "sync" && h.Mode != "async" {
 		return // config validation already warned about this mode
 	}
 	header := s.log.Header
 	info := hook.Info{
 		LogPath: logPath, SessionID: header.SessionID, Case: header.Case, Operator: header.Operator,
-		Command: s.args[0], Target: cmp.Or(s.target.Alias, header.Target), Mode: "sync",
+		Command: s.args[0], Target: cmp.Or(s.target.Alias, header.Target), Mode: h.Mode,
 		ExitCode: exitCode, LogIncomplete: incomplete, Duration: duration,
 	}
 	seconds := min(int64(h.TimeoutSeconds()), math.MaxInt64/int64(time.Second))
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	defer stop() // keep handling signals until the result is recorded
-	result, runErr := hook.Run(ctx, h.Command, info, time.Duration(seconds)*time.Second, os.Stderr)
-	home, err := os.UserHomeDir()
+	timeout := time.Duration(seconds) * time.Second
+	var result hook.Result
+	var runErr error
+	if h.Mode == "async" {
+		runErr = hook.StartAsync(h.Command, info, timeout)
+		if runErr == nil {
+			return
+		}
+		result = hook.Result{Time: time.Now(), Session: info.SessionID, Mode: info.Mode, Exit: -1, OutputTail: runErr.Error()}
+	} else {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop() // keep handling signals until the result is recorded
+		result, runErr = hook.Run(ctx, h.Command, info, timeout, os.Stderr)
+	}
+	dir, err := hook.Directory()
 	if err == nil {
-		err = hook.AppendResult(config.PathsForHome(home).Directory, result)
+		err = hook.AppendResult(dir, result)
 	}
 	if err != nil {
 		console.Warnf("writing hooks.log: %v", err)
@@ -159,6 +172,16 @@ func (s *Session) runPostSession(logPath string, exitCode int, duration time.Dur
 	if runErr != nil {
 		console.Warnf("post_session hook failed: %v (see ~/.kuroko/hooks.log)", runErr)
 	}
+}
+
+func postSessionMode(mode string, signalExit int32) string {
+	if mode == "" || mode == "sync" {
+		if signalExit == 128+int32(syscall.SIGHUP) {
+			return "async"
+		}
+		return "sync"
+	}
+	return mode
 }
 
 func (s *Session) maybeCompressLog(closeErr error) string {

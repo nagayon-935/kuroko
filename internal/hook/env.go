@@ -38,7 +38,7 @@ func (i Info) env() []string {
 	var env []string
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
-		if _, overridden := values[key]; !overridden && key != "KUROKO_WEBHOOK_URL" {
+		if _, overridden := values[key]; !overridden && key != "KUROKO_WEBHOOK_URL" && !strings.HasPrefix(key, supervisorPrefix) {
 			env = append(env, entry)
 		}
 	}
