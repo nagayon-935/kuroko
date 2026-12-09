@@ -12,13 +12,14 @@ import (
 	"github.com/nagayon-935/kuroko/internal/viewer"
 )
 
-const logsUsage = "usage: kuroko logs [--info]\nWithout --info, opens the interactive log selector.\n  --info  show storage root, counts, sizes and groups\n"
+const logsUsage = "usage: kuroko logs [--info | --case <ID>]\nWithout --info, opens the interactive log selector.\n  --info  show storage root, counts, sizes and groups\n  --case <ID>  list only logs whose header records this case ID (exact match);\n               exits 1 if none match. Cannot be combined with --info.\n"
 
 func runLogs(args []string, logDir string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, logsUsage) }
 	info := fs.Bool("info", false, "show storage root, counts, sizes and groups")
+	caseID := fs.String("case", "", "list only logs with this case ID")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -28,6 +29,12 @@ func runLogs(args []string, logDir string, stdout, stderr io.Writer) error {
 	if fs.NArg() != 0 {
 		return fmt.Errorf("%s", synopsis(logsUsage))
 	}
+	if err := checkCaseFlag(fs, *caseID); err != nil {
+		return err
+	}
+	if *info && *caseID != "" {
+		return errors.New("--case cannot be combined with --info")
+	}
 	dir, err := resolveLogDir(logDir)
 	if err != nil {
 		return err
@@ -35,7 +42,7 @@ func runLogs(args []string, logDir string, stdout, stderr io.Writer) error {
 	if *info {
 		return logstore.WriteInfo(stdout, dir)
 	}
-	return viewer.RunSelector(dir)
+	return viewer.RunSelectorCase(dir, *caseID)
 }
 
 const migrateUsage = "usage: kuroko migrate [--from /absolute/log/directory]\nCopies legacy logs and config to ~/.kuroko, verifies SHA-256 checksums, then removes verified sources.\n"

@@ -105,7 +105,7 @@ func TestWrite(t *testing.T) {
 	}{
 		{"wrapped ssh prints the directive then hosts", []string{"-d", cfg.LogDir, "ssh"}, ":wrapped=3\nrouter\n"},
 		{"wrapped command without fallback prints only the directive", []string{"telnet"}, ":wrapped=1\n"},
-		{"builtin prints candidates without a directive", []string{"logs"}, "--info\n"},
+		{"builtin prints candidates without a directive", []string{"logs"}, "--info\n--case\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

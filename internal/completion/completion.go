@@ -65,10 +65,7 @@ func Candidates(ctx []string, cfg *config.Config, home string) []string {
 	case "export":
 		return exportCandidates(p.args, logDir)
 	case "logs":
-		if len(p.args) == 0 {
-			return []string{"--info"}
-		}
-		return nil
+		return logsCandidates(p.args)
 	case "migrate":
 		if len(p.args) == 0 {
 			return []string{"--from"}
@@ -271,16 +268,36 @@ func viewCandidates(args []string, logDir string) []string {
 	return result
 }
 
+// logsCandidates offers logs' flags: --info and --case are mutually exclusive
+// and each may be given once.
+func logsCandidates(args []string) []string {
+	for _, arg := range args {
+		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if name == "info" || name == "case" || !strings.HasPrefix(arg, "-") {
+			return nil
+		}
+	}
+	return []string{"--info", "--case"}
+}
+
 // grepCandidates offers grep's flags until the pattern (free text, so never
 // completed) is typed. Flags are only recognised before the pattern. --open
-// and -l are mutually exclusive.
+// and -l are mutually exclusive; --case takes a value.
 func grepCandidates(args []string) []string {
 	seen := map[string]bool{}
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--" || !strings.HasPrefix(arg, "-") || arg == "-" {
 			return nil
 		}
-		seen[strings.TrimLeft(arg, "-")] = true
+		name, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		seen[name] = true
+		if name == "case" && !hasValue {
+			if i+1 >= len(args) {
+				return nil // the case ID is free text
+			}
+			i++ // skip the value
+		}
 	}
 	var result []string
 	if !seen["i"] {
@@ -291,6 +308,9 @@ func grepCandidates(args []string) []string {
 	}
 	if !seen["open"] && !seen["l"] {
 		result = append(result, "--open")
+	}
+	if !seen["case"] {
+		result = append(result, "--case")
 	}
 	return result
 }

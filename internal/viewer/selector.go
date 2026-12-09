@@ -2,6 +2,7 @@ package viewer
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -24,6 +25,7 @@ type selectorItem struct {
 
 type LogSelector struct {
 	logDir      string
+	caseFilter  string // when set, only logs whose header Case equals it are listed
 	items       []selectorItem
 	filtered    []selectorItem
 	selected    int
@@ -40,17 +42,35 @@ type LogSelector struct {
 }
 
 func RunSelector(logDir string) error {
-	s, err := newSelector(logDir)
+	return RunSelectorCase(logDir, "")
+}
+
+// ErrNoCaseMatch is returned by RunSelectorCase when no log has the case ID.
+var ErrNoCaseMatch = errors.New("no logs match the case")
+
+// RunSelectorCase runs the selector listing only logs whose header Case equals
+// caseID exactly. An empty caseID lists everything. When nothing matches it
+// returns ErrNoCaseMatch without opening the terminal UI.
+func RunSelectorCase(logDir, caseID string) error {
+	s, err := newSelectorCase(logDir, caseID)
 	if err != nil {
 		return err
+	}
+	if caseID != "" && len(s.items) == 0 {
+		return fmt.Errorf("%w %q", ErrNoCaseMatch, caseID)
 	}
 	return s.loop()
 }
 
 func newSelector(logDir string) (*LogSelector, error) {
+	return newSelectorCase(logDir, "")
+}
+
+func newSelectorCase(logDir, caseID string) (*LogSelector, error) {
 	s := &LogSelector{
-		logDir:   logDir,
-		sortDesc: true, // newest first by default
+		logDir:     logDir,
+		caseFilter: caseID,
+		sortDesc:   true, // newest first by default
 	}
 	if err := s.scanLogs(); err != nil {
 		return nil, err
@@ -87,7 +107,7 @@ func (s *LogSelector) scanLogs() error {
 
 	var items []selectorItem
 	for _, item := range slots {
-		if item != nil {
+		if item != nil && (s.caseFilter == "" || (!item.readError && item.summary.Case == s.caseFilter)) {
 			items = append(items, *item)
 		}
 	}

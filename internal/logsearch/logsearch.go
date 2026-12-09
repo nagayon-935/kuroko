@@ -34,6 +34,9 @@ const scanBufSize = 64 * 1024
 type Options struct {
 	// FilesOnly prints only the relative path of each log with a match.
 	FilesOnly bool
+	// Case, when non-empty, restricts the search to logs whose header Case
+	// equals it exactly. Logs without a Case line never match.
+	Case string
 }
 
 // Result summarises a Search.
@@ -51,7 +54,7 @@ type Result struct {
 // read are reported on warn and skipped. It reports whether anything matched and how many logs were skipped.
 func Search(dir string, re *regexp.Regexp, opt Options, out, warn io.Writer) (Result, error) {
 	br := bufio.NewReaderSize(nil, scanBufSize)
-	return scanLogs(dir, warn, func(f logstore.LogFile) (bool, bool, error) {
+	return scanLogs(dir, opt.Case, warn, func(f logstore.LogFile) (bool, bool, error) {
 		ok, err := searchFile(br, f, re, opt, out)
 		return ok, false, err
 	})
@@ -77,6 +80,11 @@ type Match struct {
 // printing them. A limit above zero stops the scan once more than limit
 // matches exist: the first limit are returned and Result.Capped is set.
 func Collect(dir string, re *regexp.Regexp, limit int, warn io.Writer) ([]Match, Result, error) {
+	return CollectOpt(dir, re, limit, Options{}, warn)
+}
+
+// CollectOpt is Collect with Options; only Options.Case applies.
+func CollectOpt(dir string, re *regexp.Regexp, limit int, opt Options, warn io.Writer) ([]Match, Result, error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, Result{}, err
@@ -84,7 +92,7 @@ func Collect(dir string, re *regexp.Regexp, limit int, warn io.Writer) ([]Match,
 	br := bufio.NewReaderSize(nil, scanBufSize)
 	var matches []Match
 	var capped bool
-	res, err := scanLogs(absDir, warn, func(f logstore.LogFile) (bool, bool, error) {
+	res, err := scanLogs(absDir, opt.Case, warn, func(f logstore.LogFile) (bool, bool, error) {
 		matched, err := scanFile(br, f.Path, re, func(n int, text []byte) (bool, error) {
 			if limit > 0 && len(matches) >= limit {
 				capped = true
@@ -116,7 +124,7 @@ func truncateText(text []byte) string {
 // scanLogs runs scan over every log under dir in relative-path order. scan
 // reports whether the log had a match and whether the whole search should
 // stop. Unreadable logs are warned about and skipped; writeError aborts.
-func scanLogs(dir string, warn io.Writer, scan func(logstore.LogFile) (matched, stop bool, err error)) (Result, error) {
+func scanLogs(dir, caseID string, warn io.Writer, scan func(logstore.LogFile) (matched, stop bool, err error)) (Result, error) {
 	files, err := logstore.ListLogFiles(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Result{}, nil // no log directory yet means no logs
@@ -128,7 +136,18 @@ func scanLogs(dir string, warn io.Writer, scan func(logstore.LogFile) (matched, 
 
 	var res Result
 	for _, f := range files {
-		ok, stop, err := scan(f)
+		var ok, stop bool
+		err := error(nil)
+		if caseID != "" {
+			var in bool
+			in, err = hasCase(f.Path, caseID)
+			if err == nil && !in {
+				continue
+			}
+		}
+		if err == nil {
+			ok, stop, err = scan(f)
+		}
 		if ok {
 			res.Matched = true
 		}
@@ -147,6 +166,15 @@ func scanLogs(dir string, warn io.Writer, scan func(logstore.LogFile) (matched, 
 		}
 	}
 	return res, nil
+}
+
+// hasCase reports whether the log header at path records the given case ID.
+func hasCase(path, caseID string) (bool, error) {
+	s, err := logstore.ReadHeader(path)
+	if err != nil {
+		return false, err
+	}
+	return s.Case == caseID, nil
 }
 
 // writeError marks failures of the output writer, which must abort the search

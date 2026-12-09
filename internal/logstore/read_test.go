@@ -279,3 +279,37 @@ func truncForLog(b []byte) string {
 	}
 	return string(b)
 }
+
+func TestReadHeaderCase(t *testing.T) {
+	tests := []struct {
+		name     string
+		caseID   string
+		compress bool
+	}{
+		{"plain with case", "INC-482", false},
+		{"gzip with case", "INC-482", true},
+		{"plain without case", "", false},
+		{"gzip without case", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "20260101_000000_ssh_x.log")
+			content := FormatHeader(Summary{Started: time.Now(), Command: "ssh x", Target: "x", Case: tt.caseID}) + "body\n" + FormatFooter(time.Now(), 0)
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tt.compress {
+				var err error
+				if path, err = CompressFile(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			got, err := ReadHeader(path)
+
+			if err != nil || got.Case != tt.caseID || got.Command != "ssh x" {
+				t.Errorf("ReadHeader() = %+v, %v", got, err)
+			}
+		})
+	}
+}
