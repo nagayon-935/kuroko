@@ -1,15 +1,19 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nagayon-935/kuroko/internal/config"
+	"github.com/nagayon-935/kuroko/internal/hook"
 	"github.com/nagayon-935/kuroko/internal/notifier"
 )
 
@@ -149,5 +153,141 @@ func TestRunPlainSurvivesLogWriteFailure(t *testing.T) {
 	}
 	if code != 0 {
 		t.Errorf("code = %d; want 0 (echo's own exit code, unaffected by the log failure)", code)
+	}
+}
+
+func TestPostSessionHookBeforeRotation(t *testing.T) {
+	for _, incomplete := range []bool{false, true} {
+		t.Run(fmt.Sprintf("incomplete=%t", incomplete), func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			dir := t.TempDir()
+			t.Chdir(dir)
+			if err := os.Mkdir("relative-logs", 0700); err != nil {
+				t.Fatal(err)
+			}
+			// Age the log from inside the hook: successful rotation then proves
+			// both that the hook could access the final path and that it ran first.
+			const script = `set -eu
+test -f "$KUROKO_LOG_PATH"
+test . -ef "$(dirname "$KUROKO_LOG_PATH")"
+touch -t 200001010000 "$KUROKO_LOG_PATH"
+printf '%s\n' "$KUROKO_LOG_PATH" "$KUROKO_EXIT_CODE" "$KUROKO_LOG_INCOMPLETE" "$KUROKO_CASE" "$KUROKO_HOOK_MODE"
+exit 7`
+			cfg := &config.Config{
+				LogDir: "relative-logs",
+				Storage: config.StorageConfig{
+					CompressOnClose: true,
+					Rotation:        config.RotationConfig{Enabled: true, MaxAgeDays: 1},
+				},
+				Hooks: config.HooksConfig{PostSession: config.PostSessionHook{
+					Command: []string{"sh", "-c", script}, Mode: "async",
+				}},
+			}
+			s, err := New(cfg, []string{"sh", "-c", "exit 17"}, "INC-7")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.logFailed.Store(incomplete)
+			capture, err := os.CreateTemp(dir, "stderr")
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := os.Stderr
+			os.Stderr = capture
+			t.Cleanup(func() { os.Stderr = original; capture.Close() })
+			code, err := s.Run()
+			if code != 17 || err != nil {
+				t.Fatalf("wrapped command returned %d, %v", code, err)
+			}
+			path, err := filepath.Abs(s.log.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			flag := "1"
+			if !incomplete {
+				flag = "0"
+				path += ".gz"
+			}
+			want := strings.Join([]string{path, "17", flag, "INC-7", "sync", ""}, "\n")
+			data, err := os.ReadFile(filepath.Join(config.PathsForHome(home).Directory, "hooks.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var r hook.Result
+			if err := json.Unmarshal(data, &r); err != nil || r.Exit != 7 || r.Session != s.log.Header.SessionID || r.Mode != "sync" || r.OutputTail != want {
+				t.Fatalf("unexpected hook record: %s, %v", data, err)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("expected rotation to remove %s, got %v", path, err)
+			}
+			stderr, err := os.ReadFile(capture.Name())
+			if err != nil || !strings.Contains(string(stderr), "post_session hook failed: exit 7 (see ~/.kuroko/hooks.log)") {
+				t.Errorf("missing hook warning: %s, %v", stderr, err)
+			}
+		})
+	}
+}
+
+func TestPostSessionHookTarget(t *testing.T) {
+	for _, tt := range []struct{ alias, want string }{
+		{"edge01", "edge01"},
+		{"", "admin@edge01"},
+	} {
+		t.Run(tt.want, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			cfg := &config.Config{LogDir: t.TempDir()}
+			cfg.Hooks.PostSession.Command = []string{"sh", "-c", `printf %s "$KUROKO_TARGET"`}
+			s, err := New(cfg, []string{"ssh", "admin@edge01"}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.target.Alias = tt.alias
+			s.start = time.Now()
+			s.finish(0)
+			data, err := os.ReadFile(filepath.Join(config.PathsForHome(home).Directory, "hooks.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result hook.Result
+			if err := json.Unmarshal(data, &result); err != nil || result.Exit != 0 || result.OutputTail != tt.want {
+				t.Fatalf("want hook target %q, got record %s, err=%v", tt.want, data, err)
+			}
+		})
+	}
+}
+
+func TestInterruptDuringPostSessionHook(t *testing.T) {
+	// Deliver SIGINT to the wrapper from inside the hook, once its process
+	// group is running. Isolate the wrapper's signal handlers from go test.
+	if os.Getenv("KUROKO_TEST_HOOK_INTERRUPT") == "1" {
+		cfg := &config.Config{LogDir: t.TempDir()}
+		cfg.Hooks.PostSession.Command = []string{"sh", "-c", `kill -INT "$PPID"; exec sleep 2`}
+		s, err := New(cfg, []string{"sh", "-c", "exit 17"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, err := s.Run()
+		if err != nil || code != 17 {
+			t.Fatalf("wrapped exit = %d, err = %v", code, err)
+		}
+		return
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestInterruptDuringPostSessionHook$")
+	cmd.Env = append(os.Environ(), "KUROKO_TEST_HOOK_INTERRUPT=1")
+	output, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "post_session hook failed:") {
+		t.Fatalf("wrapper: %v\n%s", err, output)
+	}
+	data, err := os.ReadFile(filepath.Join(config.PathsForHome(home).Directory, "hooks.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result hook.Result
+	if err := json.Unmarshal(data, &result); err != nil || !result.Canceled || result.TimedOut {
+		t.Fatalf("expected canceled hook record, got %s, err=%v", data, err)
 	}
 }

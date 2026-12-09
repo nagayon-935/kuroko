@@ -17,6 +17,27 @@ type Config struct {
 	Storage   StorageConfig   `json:"storage"`
 	Redaction RedactionConfig `json:"redaction"`
 	Banner    BannerConfig    `json:"banner"`
+	Hooks     HooksConfig     `json:"hooks"`
+}
+
+type HooksConfig struct {
+	PostSession PostSessionHook `json:"post_session"`
+}
+
+type PostSessionHook struct {
+	Command    []string `json:"command"`
+	Mode       string   `json:"mode"`
+	TimeoutSec int      `json:"timeout_sec"`
+}
+
+func (h PostSessionHook) TimeoutSeconds() int {
+	if h.TimeoutSec != 0 {
+		return h.TimeoutSec
+	}
+	if h.Mode == "async" {
+		return 600
+	}
+	return 30
 }
 
 // BannerConfig controls the session-start banner shown on stderr.
@@ -108,6 +129,7 @@ func Inspect(opt Options) (*Report, error) {
 
 	cfg := &Config{
 		LogDir: paths.LogDirectory,
+		Hooks:  HooksConfig{PostSession: PostSessionHook{Mode: "sync"}},
 		Notifier: NotifierConfig{
 			Type: "none",
 		},

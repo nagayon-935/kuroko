@@ -1,9 +1,12 @@
 package session
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -17,6 +20,7 @@ import (
 
 	"github.com/nagayon-935/kuroko/internal/config"
 	"github.com/nagayon-935/kuroko/internal/console"
+	"github.com/nagayon-935/kuroko/internal/hook"
 	"github.com/nagayon-935/kuroko/internal/logger"
 	"github.com/nagayon-935/kuroko/internal/logstore"
 	"github.com/nagayon-935/kuroko/internal/notifier"
@@ -114,12 +118,47 @@ func (s *Session) finishLog(exitCode int) {
 		console.Warnf("notify error: %v", nerr)
 	}
 
+	s.runPostSession(logPath, exitCode, duration, closeErr != nil || s.logFailed.Load())
 	if s.cfg.Storage.Rotation.Enabled {
 		if rerr := logstore.RotateLogs(s.cfg.LogDir, s.cfg.Storage.Rotation.MaxAgeDays, s.cfg.Storage.Rotation.MaxTotalSizeMB); rerr != nil {
 			console.Warnf("log rotation error: %v", rerr)
 		}
 	}
 	writeCompletion(os.Stderr, logPath, exitCode, duration, closeErr, s.logFailed.Load())
+}
+
+func (s *Session) runPostSession(logPath string, exitCode int, duration time.Duration, incomplete bool) {
+	h := s.cfg.Hooks.PostSession
+	if len(h.Command) == 0 || h.TimeoutSec < 0 {
+		return
+	}
+	switch h.Mode {
+	case "", "sync", "async":
+		// TODO(phase 3): dispatch async to the supervisor. For now the
+		// actual execution mode in both the environment and result is sync.
+	default:
+		return // config validation already warned about this mode
+	}
+	header := s.log.Header
+	info := hook.Info{
+		LogPath: logPath, SessionID: header.SessionID, Case: header.Case, Operator: header.Operator,
+		Command: s.args[0], Target: cmp.Or(s.target.Alias, header.Target), Mode: "sync",
+		ExitCode: exitCode, LogIncomplete: incomplete, Duration: duration,
+	}
+	seconds := min(int64(h.TimeoutSeconds()), math.MaxInt64/int64(time.Second))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop() // keep handling signals until the result is recorded
+	result, runErr := hook.Run(ctx, h.Command, info, time.Duration(seconds)*time.Second, os.Stderr)
+	home, err := os.UserHomeDir()
+	if err == nil {
+		err = hook.AppendResult(config.PathsForHome(home).Directory, result)
+	}
+	if err != nil {
+		console.Warnf("writing hooks.log: %v", err)
+	}
+	if runErr != nil {
+		console.Warnf("post_session hook failed: %v (see ~/.kuroko/hooks.log)", runErr)
+	}
 }
 
 func (s *Session) maybeCompressLog(closeErr error) string {

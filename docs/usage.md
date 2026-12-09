@@ -91,6 +91,9 @@ PROMPT=$'%{\e]133;A\a%}'"$PROMPT"$'%{\e]133;B\a%}'
 | `notifier.webhook_url` | `string` | `""` | Discord / Slack の Webhook URL。`KUROKO_WEBHOOK_URL` で上書き可能 |
 | `notifier.include_args` | `bool` | `false` | 通知にコマンド引数と接続先ログインユーザーを含めるかどうか。`KUROKO_NOTIFIER_INCLUDE_ARGS` で上書き可能 |
 | `notifier.include_log` | `bool` | `false` | 終了通知にログ内容（Discord は添付、Slack は末尾抜粋）を含めるかどうか。`KUROKO_NOTIFIER_INCLUDE_LOG` で上書き可能 |
+| `hooks.post_session.command` | `string[]` | `[]` | 終了後に実行するコマンドと引数。空なら無効。先頭の要素には絶対パス・`~/` からのパス・`PATH` 上の実行ファイル名を指定できる |
+| `hooks.post_session.mode` | `string` | `"sync"` | `sync` ではフックの終了を待ってからローテーションに進む |
+| `hooks.post_session.timeout_sec` | `int` | `30` | 待ち時間の上限（秒）。`0` は既定値。超過時はプロセスグループに SIGTERM を送り、5 秒後も残っていれば SIGKILL で停止する |
 
 ### 保存先と保管
 
@@ -150,6 +153,52 @@ PROMPT=$'%{\e]133;A\a%}'"$PROMPT"$'%{\e]133;B\a%}'
 有効にすると、開始時にコマンド名、終了時にコマンド名・終了状態・所要時間・ログファイル名を通知します。開始時と終了時の両方に、接続先（ssh の Host エイリアスや screen のデバイス名）、アドレス（ssh_config で解決した HostName）、kuroko を起動したローカルのユーザー名も載せます。`include_args` を有効にすると開始時と終了時にコマンドラインと接続先のログインユーザーも送信します。`include_log` を有効にすると、終了時に Discord にはテキストを添付（8 MiB を超える場合は末尾 8 MiB）、Slack には末尾 2,500 バイトを送ります。圧縮ログは展開され、外部に送るログとコマンドは常にマスキングされます。
 
 環境変数の `KUROKO_NOTIFIER`、`KUROKO_WEBHOOK_URL`、`KUROKO_NOTIFIER_INCLUDE_ARGS`、`KUROKO_NOTIFIER_INCLUDE_LOG` でそれぞれ上書きできます。通知を無効にするタイプは `none` です。
+
+### 終了後のフックでログを NAS にコピーする
+
+`~/.kuroko/config.json` に次の設定を加えると、セッションの終了通知後、古いログを削除する前にスクリプトを実行します。各引数はシェルを介さずに渡します。作業ディレクトリはログのあるディレクトリで、標準入力は `/dev/null` です。
+
+```json
+{
+  "hooks": {
+    "post_session": { "command": ["~/.kuroko/hooks/copy-to-nas.sh"] }
+  }
+}
+```
+
+次の例を `~/.kuroko/hooks/copy-to-nas.sh` に保存し、`chmod 700 ~/.kuroko/hooks/copy-to-nas.sh` で実行権限を付けます。共有先の `/Volumes/team-nas/kuroko` は事前に用意してください。外部とログを共有する場合は `redaction.enabled` を有効にすることを推奨します。
+
+```sh
+#!/bin/sh
+set -eu
+[ -n "$KUROKO_CASE" ] || exit 0
+share=/Volumes/team-nas/kuroko
+[ -d "$share" ] || { echo "共有先が見つかりません: $share" >&2; exit 1; }
+# 案件番号に / や .. が含まれても、共有先直下の一つのディレクトリに収める。
+name=$(printf '%s' "$KUROKO_CASE" | tr '/' '+')
+dest="$share/case-$name"
+mkdir -p "$dest"
+cp "$KUROKO_LOG_PATH" "$dest/$KUROKO_SESSION_ID-${KUROKO_LOG_PATH##*/}"
+```
+
+フックは起動元の環境を引き継ぎます。通知用の Webhook URL は渡しません。次の変数には今回のセッションの値を設定します。
+
+| 変数 | 値 |
+|------|----|
+| `KUROKO_LOG_PATH` | 保存したログの絶対パス。圧縮後は `.log.gz` |
+| `KUROKO_SESSION_ID` | ログヘッダーのセッション ID |
+| `KUROKO_CASE` | 案件番号。指定がなければ空 |
+| `KUROKO_OPERATOR` | ログヘッダーの作業者名 |
+| `KUROKO_COMMAND` | ラップしたコマンドのファイル名（引数を除く） |
+| `KUROKO_TARGET` | 通知に使う接続先名（例：`admin@edge01` の場合は `edge01`）。接続先名が空ならログヘッダーの接続先 |
+| `KUROKO_EXIT_CODE` | ラップしたコマンドの終了コード |
+| `KUROKO_LOG_INCOMPLETE` | ログの書き込みまたはクローズに失敗したら `1`、正常なら `0` |
+| `KUROKO_DURATION_SEC` | セッションの所要時間（秒） |
+| `KUROKO_HOOK_MODE` | `sync` |
+
+フックの標準出力と標準エラーは端末に表示します。実行結果と出力末尾の 4 KiB は `~/.kuroko/hooks.log` に 1 回 1 行の JSON で記録します。フックが失敗すると警告が表示され、kuroko はラップしたコマンドの終了コードを返します。
+
+フックの実行中に `Ctrl+C` を押すと、フックのプロセスグループを停止し、実行結果に `"canceled": true` を記録します。
 
 ## 旧ログと設定の移行
 
