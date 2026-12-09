@@ -92,11 +92,14 @@ func parseSummaryComment(comment string) (ended time.Time, exit int, ok bool) {
 // Summary is read from the session header and footer, rather than from
 // filesystem modification times, which change when logs are copied.
 type Summary struct {
-	Started  time.Time
-	Ended    time.Time
-	Command  string
-	Target   string
-	ExitCode *int
+	Started   time.Time
+	Ended     time.Time
+	Command   string
+	Target    string
+	SessionID string
+	Operator  string
+	Case      string
+	ExitCode  *int
 }
 
 func (s Summary) Duration() time.Duration {
@@ -138,6 +141,12 @@ func parseHeader(data []byte) Summary {
 			s.Command = valStr
 		case "# Target":
 			s.Target = valStr
+		case "# Session":
+			s.SessionID = valStr
+		case "# Operator":
+			s.Operator = valStr
+		case "# Case":
+			s.Case = valStr
 		}
 	}
 	return s

@@ -19,7 +19,7 @@ var subcommands = []string{"logs", "view", "export", "migrate", "grep", "help", 
 // globalFlags are accepted before the subcommand/wrapped-command word.
 // Go's flag package stops parsing at the first non-flag word, so they are
 // never offered after it.
-var globalFlags = []string{"--log-dir", "-d", "--help", "-h", "--version", "-v"}
+var globalFlags = []string{"--log-dir", "-d", "--case", "--help", "-h", "--version", "-v"}
 
 // logDirFlagNames are the names (leading dashes stripped) that take the
 // log-directory value; flag accepts both -name and --name for each.
@@ -46,7 +46,7 @@ var builtins = map[string]bool{
 // home directory, used to find ~/.ssh/config; "" skips it.
 func Candidates(ctx []string, cfg *config.Config, home string) []string {
 	p := parseContext(ctx)
-	if p.exits {
+	if p.exits || p.needsCase {
 		return nil
 	}
 
@@ -99,6 +99,7 @@ type parsedContext struct {
 	args           []string // words after sub
 	logDirOverride string   // last -d/--log-dir value; "" = use config
 	exits          bool     // a help/version flag makes main exit early
+	needsCase      bool     // the current word is the free-form case ID
 }
 
 // parseContext mirrors how main's flag.FlagSet reads ctx: flags are only
@@ -130,14 +131,14 @@ func parseContext(ctx []string) parsedContext {
 				p.exits = true
 				return p
 			}
-		case logDirFlagNames[name] && hasValue:
-			p.logDirOverride = value
-		case logDirFlagNames[name]:
-			if val, next, ok := consumeFlagValue(ctx, i); ok {
-				p.logDirOverride = val
-				i = next
-			} else {
-				i = next
+		case logDirFlagNames[name] || name == "case":
+			if !hasValue {
+				value, i, hasValue = consumeFlagValue(ctx, i)
+			}
+			if name == "case" {
+				p.needsCase = !hasValue
+			} else if hasValue {
+				p.logDirOverride = value
 			}
 		}
 	}

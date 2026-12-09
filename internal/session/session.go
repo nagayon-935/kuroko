@@ -27,10 +27,10 @@ type Session struct {
 	args       []string
 	log        *logger.Logger
 	notifier   notifier.Notifier
-	info       notifier.SessionInfo // what notifications say about this session; set in Run
-	cmd        *exec.Cmd            // set once the child process starts; read by terminateForSignal to propagate termination signals
-	start      time.Time            // set at the beginning of Run(); read by terminateForSignal to compute NotifyEnd's duration
-	finishOnce sync.Once            // normal exit and signal cleanup share one finalization
+	target     logger.Target // resolved once for the banner and notifications
+	cmd        *exec.Cmd     // set once the child process starts; read by terminateForSignal to propagate termination signals
+	start      time.Time     // set at the beginning of Run(); read by terminateForSignal to compute NotifyEnd's duration
+	finishOnce sync.Once     // normal exit and signal cleanup share one finalization
 	logFailed  atomic.Bool
 	// startNotified receives the result of the session-start notification,
 	// which is sent in the background; nil when none was started.
@@ -42,11 +42,11 @@ type Session struct {
 	signalExit atomic.Int32
 }
 
-func New(cfg *config.Config, args []string) (*Session, error) {
+func New(cfg *config.Config, args []string, caseID string) (*Session, error) {
 	if len(args) == 0 {
 		return nil, fmt.Errorf("no command specified")
 	}
-	log, err := logger.New(cfg.LogDir, args, cfg.Redaction.Enabled)
+	log, err := logger.NewWithCase(cfg.LogDir, args, cfg.Redaction.Enabled, caseID)
 	if err != nil {
 		return nil, fmt.Errorf("creating log file: %w", err)
 	}
@@ -67,15 +67,8 @@ func New(cfg *config.Config, args []string) (*Session, error) {
 }
 
 func (s *Session) Run() (int, error) {
-	target := s.resolveTarget()
-	writeBannerFor(os.Stderr, s.args, target, s.cfg)
-	s.info = notifier.SessionInfo{
-		Args:     s.args,
-		Target:   target.Alias,
-		Address:  target.Hostname,
-		User:     target.User,
-		Operator: operatorName(),
-	}
+	s.target = s.resolveTarget()
+	writeBannerFor(os.Stderr, s.args, s.target, s.cfg)
 
 	console.Infof("logging → %s", s.log.Path)
 
@@ -85,7 +78,7 @@ func (s *Session) Run() (int, error) {
 	// process exiting and its warning never lands in the middle of the
 	// session's output.
 	s.startNotified = make(chan error, 1)
-	go func(done chan<- error) { done <- s.notifier.NotifyStart(s.info) }(s.startNotified)
+	go func(done chan<- error) { done <- s.notifier.NotifyStart(s.notifyInfo()) }(s.startNotified)
 
 	s.start = time.Now()
 	exitCode, err := s.runWithPTY()

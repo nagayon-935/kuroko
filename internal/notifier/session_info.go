@@ -8,11 +8,13 @@ import (
 
 // SessionInfo describes the session a notification is about.
 type SessionInfo struct {
-	Args     []string // the wrapped command line
-	Target   string   // destination as typed, without user@ (e.g. "edgeSW04"); "" when none
-	Address  string   // resolved address (ssh_config HostName); "" when none
-	User     string   // login user on the target; sent only with IncludeArgs
-	Operator string   // local user name of whoever started the session
+	Args      []string // the wrapped command line
+	Target    string   // destination as typed, without user@ (e.g. "edgeSW04"); "" when none
+	Address   string   // resolved address (ssh_config HostName); "" when none
+	User      string   // login user on the target; sent only with IncludeArgs
+	Operator  string   // local user and short hostname
+	SessionID string
+	Case      string
 }
 
 // detail is one labelled value shown in a notification.
@@ -38,6 +40,8 @@ func (cfg Config) details(info SessionInfo) []detail {
 		add("User", info.User)
 	}
 	add("Operator", info.Operator)
+	add("Session", info.SessionID)
+	add("Case", info.Case)
 	return out
 }
 

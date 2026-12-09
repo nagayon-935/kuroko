@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,13 +14,15 @@ import (
 
 func TestNotificationsCarrySessionDetails(t *testing.T) {
 	info := SessionInfo{
-		Args:     []string{"ssh", "edgeSW04"},
-		Target:   "edgeSW04",
-		Address:  "10.70.72.247",
-		User:     "netops",
-		Operator: "ryu",
+		Args:      []string{"ssh", "edgeSW04"},
+		Target:    "edgeSW04",
+		Address:   "10.70.72.247",
+		User:      "netops",
+		Operator:  "ryu",
+		SessionID: "01JF3K8Q7V2M9X4T6N0B5C1D2E",
+		Case:      "INC-482",
 	}
-	always := []string{"edgeSW04", "10.70.72.247", "Operator", "ryu"}
+	always := []string{"edgeSW04", "10.70.72.247", "Operator", "ryu", "Session", info.SessionID, "Case", info.Case}
 
 	tests := []struct {
 		name        string
@@ -83,6 +86,14 @@ func TestDetailsSkipEmptyValues(t *testing.T) {
 	// Assert
 	if len(got) != 1 || got[0] != (detail{"Operator", "ryu"}) {
 		t.Errorf("details = %+v, want only Operator", got)
+	}
+}
+
+func TestDetailsCleanSessionAndCase(t *testing.T) {
+	info := SessionInfo{SessionID: "id\n123", Case: "INC`42"}
+	want := []detail{{"Session", "id123"}, {"Case", "INC'42"}}
+	if got := (Config{}).details(info); !slices.Equal(got, want) {
+		t.Errorf("details = %+v, want %+v", got, want)
 	}
 }
 

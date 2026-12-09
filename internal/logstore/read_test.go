@@ -50,7 +50,39 @@ func TestReadSummaryPlainAndGzip(t *testing.T) {
 			if s.Target != "user@router" || s.Command != "ssh -p 2222 user@router" || s.Duration() != 123*time.Second || s.ExitCode == nil || *s.ExitCode != 7 {
 				t.Fatalf("unexpected summary: %+v", s)
 			}
+			if s.SessionID != "" || s.Operator != "" || s.Case != "" {
+				t.Fatalf("unexpected metadata in legacy log: %+v", s)
+			}
 		})
+	}
+}
+
+func TestHeaderRoundTrip(t *testing.T) {
+	for _, caseID := range []string{"", "INC:482/noc"} {
+		want := Summary{
+			Started: time.Date(2026, 12, 9, 1, 2, 3, 456000000, time.UTC),
+			Command: "ssh edge", Target: "edge",
+			SessionID: "01JF3K8Q7V2M9X4T6N0B5C1D2E", Operator: "tanaka@noc", Case: caseID,
+		}
+		header := FormatHeader(want)
+		expected := "# kuroko session log\n# Started : 2026-12-09T01:02:03.456Z\n# Command : ssh edge\n# Target  : edge\n" +
+			"# Session : 01JF3K8Q7V2M9X4T6N0B5C1D2E\n# Operator: tanaka@noc\n"
+		if caseID != "" {
+			expected += "# Case    : " + caseID + "\n"
+		}
+		if header != expected+"# "+SeparatorRule+"\n\n" {
+			t.Errorf("unexpected header:\n%s", header)
+		}
+		if got := parseHeader([]byte(header)); got != want {
+			t.Errorf("round trip got %+v, want %+v", got, want)
+		}
+	}
+}
+
+func TestHeaderIgnoresUnknownKeys(t *testing.T) {
+	header := "# kuroko session log\n# Command : ssh edge\n# Future  : ignored\n# Case    : INC-482\n# ---\n"
+	if got, want := parseHeader([]byte(header)), (Summary{Command: "ssh edge", Case: "INC-482"}); got != want {
+		t.Errorf("parsed %+v, want %+v", got, want)
 	}
 }
 

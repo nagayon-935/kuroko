@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nagayon-935/kuroko/internal/logstore"
 )
 
 // isolate points HOME and the log directory at fresh temporary directories
@@ -14,6 +16,7 @@ func isolate(t *testing.T) (logDir string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("KUROKO_LOG_DIR", "")
+	t.Setenv("KUROKO_CASE", "")
 	t.Setenv("KUROKO_NOTIFIER", "")
 	t.Setenv("KUROKO_WEBHOOK_URL", "")
 	// Never hand a developer's terminal to the session under test: with
@@ -29,6 +32,51 @@ func isolate(t *testing.T) (logDir string) {
 		devNull.Close()
 	})
 	return t.TempDir()
+}
+
+func TestRunSessionCase(t *testing.T) {
+	for _, tt := range []struct {
+		name, env string
+		flags     []string
+		want      string
+		warn      bool
+	}{
+		{"unset", "", nil, "", false},
+		{"environment", "OPS:42", nil, "OPS:42", false},
+		{"flag overrides environment", "OPS:42", []string{"--case", "INC/482"}, "INC/482", false},
+		{"empty flag is unset", "OPS:42", []string{"--case="}, "OPS:42", false},
+		{"invalid environment", "a\n# Case    : forged", nil, "", true},
+		{"flag overrides invalid environment", "bad value", []string{"--case=INC-7"}, "INC-7", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := isolate(t)
+			t.Setenv("KUROKO_CASE", tt.env)
+			args := append([]string{"-d", dir}, tt.flags...)
+			code, _, stderr := runCLI(t, append(args, "echo", "--case", "child-arg")...)
+			if code != 0 || strings.Contains(stderr, "\x1b[33m[kuroko] ignoring invalid KUROKO_CASE") != tt.warn {
+				t.Fatalf("exit %d, stderr %q", code, stderr)
+			}
+			path, err := logstore.LatestLogFile(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := logstore.ReadSummary(path)
+			if err != nil || s.Case != tt.want || s.Command != "echo --case child-arg" || len(s.SessionID) != 26 || s.Operator == "" {
+				t.Fatalf("summary %+v, err %v", s, err)
+			}
+		})
+	}
+}
+
+func TestInvalidCaseStopsBeforeSession(t *testing.T) {
+	dir := isolate(t)
+	code, _, stderr := runCLI(t, "-d", dir, "--case", "a\n# Case    : forged", "touch", filepath.Join(dir, "started"))
+	if code == 0 || !strings.HasPrefix(stderr, "\x1b[31m[kuroko]") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("unexpected session files %v, err %v", entries, err)
+	}
 }
 
 func runCLI(t *testing.T, args ...string) (code int, stdout, stderr string) {

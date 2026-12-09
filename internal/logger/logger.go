@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nagayon-935/kuroko/internal/logstore"
+	"github.com/nagayon-935/kuroko/internal/sessionmeta"
 )
 
 // Logger writes session output to a file as human-readable plain text.
@@ -28,13 +29,14 @@ type Logger struct {
 	buf          *bufio.Writer // sits between the terminal and file; flushed at the end of every Write
 	rawFile      *os.File      // non-nil when KUROKO_RAW_DEBUG=1; receives raw PTY bytes
 	Path         string
-	writeSeq     uint64    // monotonic counter for raw debug chunks
-	seqBuf       []byte    // incomplete escape sequence carried across Write calls
-	mergeBuf     []byte    // scratch buffer used only when seqBuf must be prepended
-	normBuf      []byte    // scratch buffer for CRLF normalization
-	altScreen    bool      // true while a full-screen app (vim/less) owns the terminal
-	logAltScreen bool      // screen wraps the whole connection in alternate-screen mode
-	term         *terminal // turns the byte stream into log rows
+	Header       logstore.Summary // metadata as written at session start
+	writeSeq     uint64           // monotonic counter for raw debug chunks
+	seqBuf       []byte           // incomplete escape sequence carried across Write calls
+	mergeBuf     []byte           // scratch buffer used only when seqBuf must be prepended
+	normBuf      []byte           // scratch buffer for CRLF normalization
+	altScreen    bool             // true while a full-screen app (vim/less) owns the terminal
+	logAltScreen bool             // screen wraps the whole connection in alternate-screen mode
+	term         *terminal        // turns the byte stream into log rows
 	closed       bool
 	closeErr     error
 	writeErr     error
@@ -47,6 +49,13 @@ type Logger struct {
 const writeBufferSize = 64 << 10
 
 func New(logDir string, args []string, redactionEnabled bool) (*Logger, error) {
+	return NewWithCase(logDir, args, redactionEnabled, "")
+}
+
+func NewWithCase(logDir string, args []string, redactionEnabled bool, caseID string) (*Logger, error) {
+	if !sessionmeta.ValidCase(caseID) {
+		return nil, errors.New("invalid case ID")
+	}
 	if info, err := os.Stat(logDir); err != nil || !info.IsDir() {
 		if err != nil {
 			return nil, err
@@ -67,8 +76,14 @@ func New(logDir string, args []string, redactionEnabled bool) (*Logger, error) {
 	cmdLine := sanitizeHeaderValue(strings.Join(args, " "), redactionEnabled)
 	targetAddr := sanitizeHeaderValue(TargetAddress(args), redactionEnabled)
 
-	header := logstore.FormatHeader(time.Now(), cmdLine, targetAddr)
-	if _, err := f.WriteString(header); err != nil {
+	started := time.Now()
+	header := logstore.Summary{
+		Started: started, Command: cmdLine, Target: targetAddr,
+		SessionID: sessionmeta.NewID(started),
+		Operator:  sanitizeHeaderValue(sessionmeta.Operator(), redactionEnabled),
+		Case:      caseID,
+	}
+	if _, err := f.WriteString(logstore.FormatHeader(header)); err != nil {
 		f.Close()
 		_ = os.Remove(path)
 		return nil, err
@@ -79,6 +94,7 @@ func New(logDir string, args []string, redactionEnabled bool) (*Logger, error) {
 		file:         f,
 		buf:          buf,
 		Path:         path,
+		Header:       header,
 		logAltScreen: len(args) > 0 && filepath.Base(args[0]) == "screen",
 		term:         newTerminal(buf, redactionEnabled, isNetworkSessionCommand(args)),
 	}

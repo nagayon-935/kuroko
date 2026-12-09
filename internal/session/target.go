@@ -1,8 +1,6 @@
 package session
 
 import (
-	"os"
-	"os/user"
 	"path/filepath"
 
 	"github.com/nagayon-935/kuroko/internal/logger"
@@ -26,22 +24,15 @@ func (s *Session) resolveTarget() logger.Target {
 	return t
 }
 
-// notifyInfo returns what the end notification says about the session. A
-// signal can end the session before Run filled in s.info, and the command
-// line is always known, so it is never sent empty.
+// notifyInfo uses the same identifiers for both notifications and the log.
 func (s *Session) notifyInfo() notifier.SessionInfo {
-	info := s.info
-	if info.Args == nil {
-		info.Args = s.args
+	return notifier.SessionInfo{
+		Args:      s.args,
+		Target:    s.target.Alias,
+		Address:   s.target.Hostname,
+		User:      s.target.User,
+		Operator:  s.log.Header.Operator,
+		SessionID: s.log.Header.SessionID,
+		Case:      s.log.Header.Case,
 	}
-	return info
-}
-
-// operatorName returns the local user name of whoever runs kuroko, or "" if
-// it cannot be determined.
-func operatorName() string {
-	if u, err := user.Current(); err == nil && u.Username != "" {
-		return u.Username
-	}
-	return os.Getenv("USER")
 }

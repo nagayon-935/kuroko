@@ -46,8 +46,8 @@ _kuroko() {
     cands=("${(@)cands:#}")
     (( ${#cands} )) && compadd -- "${cands[@]}"
 
-    # Right after "kuroko", any command on PATH may be wrapped too.
-    if (( CURRENT == 2 )); then
+    # Global flags in the reply mean a command may follow (e.g. after --case ID).
+    if [[ "${words[CURRENT]}" != -* ]] && (( CURRENT == 2 || ${cands[(I)--case]} )); then
         _command_names -e
     fi
     return 0

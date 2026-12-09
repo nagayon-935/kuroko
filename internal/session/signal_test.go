@@ -25,7 +25,7 @@ import (
 func newTestSession(t *testing.T) *Session {
 	t.Helper()
 	cfg := &config.Config{LogDir: t.TempDir()}
-	s, err := New(cfg, []string{"echo", "signal_test"})
+	s, err := New(cfg, []string{"echo", "signal_test"}, "")
 	if err != nil {
 		t.Fatalf("New(): %v", err)
 	}
@@ -262,7 +262,7 @@ func TestHelperProcessSIGINT(t *testing.T) {
 		t.Skip("not running as SIGINT helper subprocess")
 	}
 	cfg := &config.Config{LogDir: os.Getenv("KUROKO_SIGINT_LOGDIR")}
-	s, err := New(cfg, []string{"echo", "sigint_helper"})
+	s, err := New(cfg, []string{"echo", "sigint_helper"}, "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "helper New() error:", err)
 		os.Exit(2)

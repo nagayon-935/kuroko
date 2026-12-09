@@ -45,7 +45,7 @@ func TestFinishNotifiesBeforeRotation(t *testing.T) {
 			Enabled: true, MaxTotalSizeMB: 1,
 		}},
 	}
-	s, err := New(cfg, []string{"bash"})
+	s, err := New(cfg, []string{"bash"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestFinishConcurrentCallsCompressAndNotifyOnce(t *testing.T) {
 		LogDir:  t.TempDir(),
 		Storage: config.StorageConfig{CompressOnClose: true},
 	}
-	s, err := New(cfg, []string{"bash"})
+	s, err := New(cfg, []string{"bash"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestWaitResultNonExitError(t *testing.T) {
 // exercises since os.Stdin is not a TTY under the test harness.
 func TestRunPlainSurvivesLogWriteFailure(t *testing.T) {
 	cfg := &config.Config{LogDir: t.TempDir()}
-	s, err := New(cfg, []string{"echo", "hello"})
+	s, err := New(cfg, []string{"echo", "hello"}, "")
 	if err != nil {
 		t.Fatalf("New(): %v", err)
 	}

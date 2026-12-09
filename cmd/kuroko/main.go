@@ -13,6 +13,7 @@ import (
 	"github.com/nagayon-935/kuroko/internal/console"
 	"github.com/nagayon-935/kuroko/internal/launcher"
 	"github.com/nagayon-935/kuroko/internal/session"
+	"github.com/nagayon-935/kuroko/internal/sessionmeta"
 )
 
 // version is overridden at build time via -ldflags "-X main.version=v1.2.3"
@@ -35,12 +36,14 @@ Usage:
 
 Options:
   -d, --log-dir <dir>   Save logs to <dir> (overrides config and env var)
+      --case <ID>       Record a case ID for the session (overrides KUROKO_CASE)
   -h, --help            Show this help
   -v, --version         Show version
 
 Examples:
   kuroko ssh user@hostname
   kuroko -d /tmp/logs ssh user@hostname
+  kuroko --case INC-482 ssh user@hostname
   kuroko --log-dir ~/work/logs screen /dev/ttyUSB0 115200
   kuroko bash
   kuroko logs           List saved logs
@@ -83,6 +86,7 @@ Priority: --log-dir flag > $KUROKO_LOG_DIR > config.json > default
 
 Environment variables:
   KUROKO_LOG_DIR                Override log directory
+  KUROKO_CASE                   Default case ID for recorded sessions
   KUROKO_NOTIFIER               Notifier type: none | discord | slack  (default: none)
   KUROKO_WEBHOOK_URL            Webhook URL for discord/slack notifier
   KUROKO_NOTIFIER_INCLUDE_ARGS  Include command arguments in notifications (true/false)
@@ -102,12 +106,19 @@ func main() {
 // the dispatch can be tested without exiting the process.
 func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("kuroko", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() { fmt.Fprint(stderr, usage) }
+	fs.SetOutput(io.Discard) // report parse errors through console below
 
 	var logDir string
 	fs.StringVar(&logDir, "log-dir", "", "")
 	fs.StringVar(&logDir, "d", "", "")
+	var caseID string
+	fs.Func("case", "", func(value string) error {
+		if !sessionmeta.ValidCase(value) {
+			return fmt.Errorf("case ID must be 1–64 characters from A-Z, a-z, 0-9, or -_.:/")
+		}
+		caseID = value
+		return nil
+	})
 
 	var showHelp, showVersion bool
 	fs.BoolVar(&showHelp, "help", false, "")
@@ -116,6 +127,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&showVersion, "v", false, "")
 
 	if err := fs.Parse(args); err != nil {
+		console.Ferrorf(stderr, "%v", err)
+		fmt.Fprint(stderr, usage)
 		return 1
 	}
 
@@ -198,7 +211,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, "config error: %v", err)
 	}
 
-	sess, err := session.New(cfg, rest)
+	if caseID == "" {
+		caseID = os.Getenv("KUROKO_CASE")
+		if !sessionmeta.ValidCase(caseID) {
+			console.Fwarnf(stderr, "ignoring invalid KUROKO_CASE")
+			caseID = ""
+		}
+	}
+	sess, err := session.New(cfg, rest, caseID)
 	if err != nil {
 		return fail(stderr, "session error: %v", err)
 	}

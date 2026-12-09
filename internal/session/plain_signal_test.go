@@ -25,7 +25,7 @@ func TestHelperProcessPlainSession(t *testing.T) {
 		t.Skip("not running as plain-session helper subprocess")
 	}
 	cfg := &config.Config{LogDir: os.Getenv("KUROKO_PLAIN_LOGDIR")}
-	s, err := New(cfg, []string{"sh", "-c", "echo ready; sleep 30"})
+	s, err := New(cfg, []string{"sh", "-c", "echo ready; sleep 30"}, "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "helper New() error:", err)
 		os.Exit(2)
@@ -130,7 +130,7 @@ func TestRunDoesNotWaitForStartNotificationBeforeCommand(t *testing.T) {
 	// Arrange: a webhook that never answers until the command has finished.
 	cfg := &config.Config{LogDir: t.TempDir()}
 	marker := filepath.Join(t.TempDir(), "command-ran")
-	s, err := New(cfg, []string{"touch", marker})
+	s, err := New(cfg, []string{"touch", marker}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestRunReportsTheHandledSignalWhenTheNormalPathFinishesFirst(t *testing.T) 
 	// (which trapped the signal) exits 0 and Run's normal path reaches
 	// finish before the handler does.
 	cfg := &config.Config{LogDir: t.TempDir()}
-	s, err := New(cfg, []string{"true"})
+	s, err := New(cfg, []string{"true"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

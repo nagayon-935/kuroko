@@ -144,7 +144,9 @@ func (s *LogSelector) updateFilter() {
 	s.filtered = nil
 	query := strings.ToLower(s.searchQuery)
 	for _, item := range s.items {
-		searchText := item.name + " " + item.summary.Target + " " + item.summary.Command + " " + item.status()
+		searchText := strings.Join([]string{
+			item.name, item.summary.Target, item.summary.Command, item.status(), item.summary.Case, item.summary.Operator,
+		}, " ")
 		if query == "" || strings.Contains(strings.ToLower(searchText), query) {
 			s.filtered = append(s.filtered, item)
 		}

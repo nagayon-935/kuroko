@@ -34,7 +34,20 @@ func TestCandidates(t *testing.T) {
 			name: "empty context lists subcommands and global flags",
 			ctx:  nil,
 			want: []string{"logs", "view", "export", "migrate", "grep", "help", "config", "completion",
-				"--log-dir", "-d", "--help", "-h", "--version", "-v"},
+				"--log-dir", "-d", "--case", "--help", "-h", "--version", "-v"},
+		},
+		{
+			name: "case ID has no candidates",
+			ctx:  []string{"--case"},
+		},
+		{
+			name: "bash split equals with pending case ID",
+			ctx:  []string{"--case", "="},
+		},
+		{
+			name: "case value is consumed before subcommand",
+			ctx:  []string{"--case", "incident", "logs"},
+			want: []string{"--info"},
 		},
 		{
 			name: "view lists log files from configured log dir",

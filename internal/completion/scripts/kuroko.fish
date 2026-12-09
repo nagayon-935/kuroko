@@ -53,9 +53,11 @@ function __kuroko_complete
         printf '%s\n' $out
     end
 
-    # Right after "kuroko", any command on PATH may be wrapped too.
-    if test (count $tokens) -eq 1; and test -n "$cur"
-        complete -C "$cur"
+    # Global flags in the reply mean a command may follow (e.g. after --case ID).
+    if test (count $tokens) -eq 1; or contains -- --case $out
+        if test -n "$cur"; and not string match -q -- '-*' "$cur"
+            complete -C "$cur"
+        end
     end
 end
 
