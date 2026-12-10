@@ -19,7 +19,7 @@ var subcommands = []string{"logs", "view", "export", "migrate", "grep", "help", 
 // globalFlags are accepted before the subcommand/wrapped-command word.
 // Go's flag package stops parsing at the first non-flag word, so they are
 // never offered after it.
-var globalFlags = []string{"--log-dir", "-d", "--case", "--help", "-h", "--version", "-v"}
+var globalFlags = []string{"--log-dir", "-d", "--help", "-h", "--version", "-v"}
 
 // logDirFlagNames are the names (leading dashes stripped) that take the
 // log-directory value; flag accepts both -name and --name for each.
@@ -36,7 +36,7 @@ var shells = []string{"bash", "zsh", "fish"}
 // non-flag word is a command for kuroko to wrap.
 var builtins = map[string]bool{
 	"logs": true, "view": true, "export": true, "migrate": true, "grep": true,
-	"config": true, "help": true, "completion": true, "__complete": true, "__hook-run": true,
+	"config": true, "help": true, "completion": true, "__complete": true,
 }
 
 // Candidates returns the completion candidates for the word currently being
@@ -46,7 +46,7 @@ var builtins = map[string]bool{
 // home directory, used to find ~/.ssh/config; "" skips it.
 func Candidates(ctx []string, cfg *config.Config, home string) []string {
 	p := parseContext(ctx)
-	if p.exits || p.needsCase {
+	if p.exits {
 		return nil
 	}
 
@@ -65,7 +65,10 @@ func Candidates(ctx []string, cfg *config.Config, home string) []string {
 	case "export":
 		return exportCandidates(p.args, logDir)
 	case "logs":
-		return logsCandidates(p.args)
+		if len(p.args) == 0 {
+			return []string{"--info"}
+		}
+		return nil
 	case "migrate":
 		if len(p.args) == 0 {
 			return []string{"--from"}
@@ -83,7 +86,7 @@ func Candidates(ctx []string, cfg *config.Config, home string) []string {
 		return slices.Clone(shells)
 	default:
 		if builtins[p.sub] {
-			return nil // help and the private commands take no completable arguments
+			return nil // help/__complete take no completable arguments
 		}
 		return wrappedCandidates(p.sub, p.args, home)
 	}
@@ -96,7 +99,6 @@ type parsedContext struct {
 	args           []string // words after sub
 	logDirOverride string   // last -d/--log-dir value; "" = use config
 	exits          bool     // a help/version flag makes main exit early
-	needsCase      bool     // the current word is the free-form case ID
 }
 
 // parseContext mirrors how main's flag.FlagSet reads ctx: flags are only
@@ -128,14 +130,14 @@ func parseContext(ctx []string) parsedContext {
 				p.exits = true
 				return p
 			}
-		case logDirFlagNames[name] || name == "case":
-			if !hasValue {
-				value, i, hasValue = consumeFlagValue(ctx, i)
-			}
-			if name == "case" {
-				p.needsCase = !hasValue
-			} else if hasValue {
-				p.logDirOverride = value
+		case logDirFlagNames[name] && hasValue:
+			p.logDirOverride = value
+		case logDirFlagNames[name]:
+			if val, next, ok := consumeFlagValue(ctx, i); ok {
+				p.logDirOverride = val
+				i = next
+			} else {
+				i = next
 			}
 		}
 	}
@@ -268,36 +270,16 @@ func viewCandidates(args []string, logDir string) []string {
 	return result
 }
 
-// logsCandidates offers logs' flags: --info and --case are mutually exclusive
-// and each may be given once.
-func logsCandidates(args []string) []string {
-	for _, arg := range args {
-		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-		if name == "info" || name == "case" || !strings.HasPrefix(arg, "-") {
-			return nil
-		}
-	}
-	return []string{"--info", "--case"}
-}
-
 // grepCandidates offers grep's flags until the pattern (free text, so never
 // completed) is typed. Flags are only recognised before the pattern. --open
-// and -l are mutually exclusive; --case takes a value.
+// and -l are mutually exclusive.
 func grepCandidates(args []string) []string {
 	seen := map[string]bool{}
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
+	for _, arg := range args {
 		if arg == "--" || !strings.HasPrefix(arg, "-") || arg == "-" {
 			return nil
 		}
-		name, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-		seen[name] = true
-		if name == "case" && !hasValue {
-			if i+1 >= len(args) {
-				return nil // the case ID is free text
-			}
-			i++ // skip the value
-		}
+		seen[strings.TrimLeft(arg, "-")] = true
 	}
 	var result []string
 	if !seen["i"] {
@@ -308,9 +290,6 @@ func grepCandidates(args []string) []string {
 	}
 	if !seen["open"] && !seen["l"] {
 		result = append(result, "--open")
-	}
-	if !seen["case"] {
-		result = append(result, "--case")
 	}
 	return result
 }

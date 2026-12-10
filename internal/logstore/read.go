@@ -98,7 +98,6 @@ type Summary struct {
 	Target    string
 	SessionID string
 	Operator  string
-	Case      string
 	ExitCode  *int
 }
 
@@ -145,8 +144,6 @@ func parseHeader(data []byte) Summary {
 			s.SessionID = valStr
 		case "# Operator":
 			s.Operator = valStr
-		case "# Case":
-			s.Case = valStr
 		}
 	}
 	return s
@@ -187,21 +184,6 @@ func parseFooter(data []byte) (offset int, ended time.Time, exitCode int, ok boo
 		return len(data), time.Time{}, 0, false
 	}
 	return i, ended, exitCode, true
-}
-
-// ReadHeader returns only the fields recorded in the log header (it never
-// reads the footer), so it is cheap for plain and gzip logs alike.
-func ReadHeader(path string) (Summary, error) {
-	r, err := Open(path)
-	if err != nil {
-		return Summary{}, err
-	}
-	defer r.Close()
-	head, err := io.ReadAll(io.LimitReader(r, MetadataWindow))
-	if err != nil {
-		return Summary{}, err
-	}
-	return parseHeader(head), nil
 }
 
 func ReadSummary(path string) (Summary, error) {

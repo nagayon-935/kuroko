@@ -35,9 +35,6 @@ func TestWrappedIndex(t *testing.T) {
 		{"wrapped command right after kuroko", []string{"ssh"}, 1},
 		{"wrapped command with its own args", []string{"ssh", "-v"}, 1},
 		{"wrapped command after global flags", []string{"-d", "/tmp/x", "ssh", "-v"}, 3},
-		{"case and log directory", []string{"--case", "INC-482", "-d", "/tmp", "ssh"}, 5},
-		{"attached case value", []string{"--case=INC-482", "ssh"}, 2},
-		{"case split at equals", []string{"--case", "=", "INC-482", "ssh"}, 4},
 		{"wrapped command after --log-dir = value split", []string{"--log-dir", "=", "/tmp/x", "telnet"}, 4},
 		{"wrapped command after --", []string{"--", "ssh"}, 2},
 		{"early-exit flag stops everything", []string{"-h", "ssh"}, 0},
@@ -105,7 +102,7 @@ func TestWrite(t *testing.T) {
 	}{
 		{"wrapped ssh prints the directive then hosts", []string{"-d", cfg.LogDir, "ssh"}, ":wrapped=3\nrouter\n"},
 		{"wrapped command without fallback prints only the directive", []string{"telnet"}, ":wrapped=1\n"},
-		{"builtin prints candidates without a directive", []string{"logs"}, "--info\n--case\n"},
+		{"builtin prints candidates without a directive", []string{"logs"}, "--info\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

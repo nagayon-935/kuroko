@@ -1,12 +1,9 @@
 package session
 
 import (
-	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -20,7 +17,6 @@ import (
 
 	"github.com/nagayon-935/kuroko/internal/config"
 	"github.com/nagayon-935/kuroko/internal/console"
-	"github.com/nagayon-935/kuroko/internal/hook"
 	"github.com/nagayon-935/kuroko/internal/logger"
 	"github.com/nagayon-935/kuroko/internal/logstore"
 	"github.com/nagayon-935/kuroko/internal/notifier"
@@ -46,11 +42,11 @@ type Session struct {
 	signalExit atomic.Int32
 }
 
-func New(cfg *config.Config, args []string, caseID string) (*Session, error) {
+func New(cfg *config.Config, args []string) (*Session, error) {
 	if len(args) == 0 {
 		return nil, fmt.Errorf("no command specified")
 	}
-	log, err := logger.NewWithCase(cfg.LogDir, args, cfg.Redaction.Enabled, caseID)
+	log, err := logger.New(cfg.LogDir, args, cfg.Redaction.Enabled)
 	if err != nil {
 		return nil, fmt.Errorf("creating log file: %w", err)
 	}
@@ -71,11 +67,6 @@ func New(cfg *config.Config, args []string, caseID string) (*Session, error) {
 }
 
 func (s *Session) Run() (int, error) {
-	if dir, err := hook.Directory(); err == nil {
-		if err := hook.WarnFailures(dir); err != nil {
-			console.Warnf("reading hooks.failed: %v", err)
-		}
-	}
 	s.target = s.resolveTarget()
 	writeBannerFor(os.Stderr, s.args, s.target, s.cfg)
 
@@ -123,65 +114,12 @@ func (s *Session) finishLog(exitCode int) {
 		console.Warnf("notify error: %v", nerr)
 	}
 
-	s.runPostSession(logPath, exitCode, duration, closeErr != nil || s.logFailed.Load())
 	if s.cfg.Storage.Rotation.Enabled {
 		if rerr := logstore.RotateLogs(s.cfg.LogDir, s.cfg.Storage.Rotation.MaxAgeDays, s.cfg.Storage.Rotation.MaxTotalSizeMB); rerr != nil {
 			console.Warnf("log rotation error: %v", rerr)
 		}
 	}
 	writeCompletion(os.Stderr, logPath, exitCode, duration, closeErr, s.logFailed.Load())
-}
-
-func (s *Session) runPostSession(logPath string, exitCode int, duration time.Duration, incomplete bool) {
-	h := s.cfg.Hooks.PostSession
-	if len(h.Command) == 0 || h.TimeoutSec < 0 {
-		return
-	}
-	h.Mode = postSessionMode(h.Mode, s.signalExit.Load())
-	if h.Mode != "sync" && h.Mode != "async" {
-		return // config validation already warned about this mode
-	}
-	header := s.log.Header
-	info := hook.Info{
-		LogPath: logPath, SessionID: header.SessionID, Case: header.Case, Operator: header.Operator,
-		Command: s.args[0], Target: cmp.Or(s.target.Alias, header.Target), Mode: h.Mode,
-		ExitCode: exitCode, LogIncomplete: incomplete, Duration: duration,
-	}
-	seconds := min(int64(h.TimeoutSeconds()), math.MaxInt64/int64(time.Second))
-	timeout := time.Duration(seconds) * time.Second
-	var result hook.Result
-	var runErr error
-	if h.Mode == "async" {
-		runErr = hook.StartAsync(h.Command, info, timeout)
-		if runErr == nil {
-			return
-		}
-		result = hook.Result{Time: time.Now(), Session: info.SessionID, Mode: info.Mode, Exit: -1, OutputTail: runErr.Error()}
-	} else {
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-		defer stop() // keep handling signals until the result is recorded
-		result, runErr = hook.Run(ctx, h.Command, info, timeout, os.Stderr)
-	}
-	dir, err := hook.Directory()
-	if err == nil {
-		err = hook.AppendResult(dir, result)
-	}
-	if err != nil {
-		console.Warnf("writing hooks.log: %v", err)
-	}
-	if runErr != nil {
-		console.Warnf("post_session hook failed: %v (see ~/.kuroko/hooks.log)", runErr)
-	}
-}
-
-func postSessionMode(mode string, signalExit int32) string {
-	if mode == "" || mode == "sync" {
-		if signalExit == 128+int32(syscall.SIGHUP) {
-			return "async"
-		}
-		return "sync"
-	}
-	return mode
 }
 
 func (s *Session) maybeCompressLog(closeErr error) string {

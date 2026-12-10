@@ -49,13 +49,6 @@ type Logger struct {
 const writeBufferSize = 64 << 10
 
 func New(logDir string, args []string, redactionEnabled bool) (*Logger, error) {
-	return NewWithCase(logDir, args, redactionEnabled, "")
-}
-
-func NewWithCase(logDir string, args []string, redactionEnabled bool, caseID string) (*Logger, error) {
-	if !sessionmeta.ValidCase(caseID) {
-		return nil, errors.New("invalid case ID")
-	}
 	if info, err := os.Stat(logDir); err != nil || !info.IsDir() {
 		if err != nil {
 			return nil, err
@@ -81,7 +74,6 @@ func NewWithCase(logDir string, args []string, redactionEnabled bool, caseID str
 		Started: started, Command: cmdLine, Target: targetAddr,
 		SessionID: sessionmeta.NewID(started),
 		Operator:  sanitizeHeaderValue(sessionmeta.Operator(), redactionEnabled),
-		Case:      caseID,
 	}
 	if _, err := f.WriteString(logstore.FormatHeader(header)); err != nil {
 		f.Close()

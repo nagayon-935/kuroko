@@ -9,14 +9,11 @@ kuroko ssh -p 2222 user@hostname
 kuroko screen /dev/ttyUSB0 115200
 kuroko bash
 kuroko -d ~/work/logs ssh user@hostname
-kuroko --case INC-482 ssh user@hostname
 ```
 
-実行するコマンドは PATH から呼び出せる状態にしておきます。`-d`（`--log-dir`）と `--case` はコマンド名の前に置きます。標準入力が端末以外の場合は、実行するコマンドを明示してください。
+実行するコマンドは PATH から呼び出せる状態にしておきます。`-d`（`--log-dir`）はコマンド名の前に置きます。標準入力が端末以外の場合は、実行するコマンドを明示してください。
 
-案件番号は `--case <ID>` で指定します。省略時や空文字の場合は環境変数 `KUROKO_CASE` を使います。使用できるのは半角英数字と `- _ . : /` の各記号で、長さは 1〜64 文字です。フラグの値が不正なら記録を開始せず、環境変数の値が不正なら警告を出して案件番号なしで続行します。
-
-ログのヘッダーには `# Session :`（ULID）と `# Operator:`（ローカルユーザー名と短いホスト名）が入り、案件番号があるときだけ `# Case    :` が加わります。`kuroko logs` の一覧では案件番号を表示し、`/` で案件番号や作業者を検索できます。
+ログのヘッダーには `# Session :`（ULID）と `# Operator:`（ローカルユーザー名と短いホスト名）が入ります。`kuroko logs` の一覧では `/` で作業者を検索できます。
 
 終了時にはログの保存先・終了コード・所要時間と、ビューアで開くコマンドを標準エラー出力に表示します。開始時のバナーには SSH / screen の接続先や実行するコマンド名が表示されます。
 
@@ -36,10 +33,6 @@ kuroko --case INC-482 ssh user@hostname
 ### 横断検索と行番号
 
 `kuroko grep` は Go の正規表現（RE2）を使い、`<相対パス>:<行番号>:<行>` を出力します。`-i` は大文字・小文字を区別せず、`-l` は一致したファイル名だけを出力します。終了コードは一致ありで `0`、一致なしで `1`、読み込み失敗などのエラーで `2` です。
-
-`--case <案件番号>` を付けると、ログヘッダーの `Case` が完全一致（大文字・小文字を区別）するログだけを検索します。`Case` を記録していない旧ログは対象外です。`-l` や `--open` とも組み合わせられ、終了コードの意味は変わりません。案件番号が空または不正な場合はエラー（終了コード `2`）です。
-
-`kuroko logs --case INC-482` は、同じ条件で絞り込んだ状態でログ一覧を開きます。一致するログが無いときはメッセージを表示して終了コード `1` で終了します。`--info` とは併用できません。
 
 `--open` は対話端末で使います。一致が 1 件なら直接開き、複数なら候補（先頭 10,000 件まで）から選びます。候補一覧では矢印キー・`j` / `k`・PageUp / PageDown・`g` / `G`・マウスホイールで移動し、Enter または選択行の再クリックで開きます。`-l` と組み合わせるとエラーになります。
 
@@ -95,9 +88,6 @@ PROMPT=$'%{\e]133;A\a%}'"$PROMPT"$'%{\e]133;B\a%}'
 | `notifier.webhook_url` | `string` | `""` | Discord / Slack の Webhook URL。`KUROKO_WEBHOOK_URL` で上書き可能 |
 | `notifier.include_args` | `bool` | `false` | 通知にコマンド引数と接続先ログインユーザーを含めるかどうか。`KUROKO_NOTIFIER_INCLUDE_ARGS` で上書き可能 |
 | `notifier.include_log` | `bool` | `false` | 終了通知にログ内容（Discord は添付、Slack は末尾抜粋）を含めるかどうか。`KUROKO_NOTIFIER_INCLUDE_LOG` で上書き可能 |
-| `hooks.post_session.command` | `string[]` | `[]` | 終了後に実行するコマンドと引数。空なら無効。先頭の要素には絶対パス・`~/` からのパス・`PATH` 上の実行ファイル名を指定できる |
-| `hooks.post_session.mode` | `string` | `"sync"` | `sync` はフックの終了を待ってからローテーションに進む。`async` は kuroko の終了を待たずバックグラウンドで実行する |
-| `hooks.post_session.timeout_sec` | `int` | `30`（`async` は `600`） | 実行時間の上限（秒）。`0` は既定値。超過時はプロセスグループに SIGTERM を送り、5 秒後も残っていれば SIGKILL で停止する |
 
 ### 保存先と保管
 
@@ -157,66 +147,6 @@ PROMPT=$'%{\e]133;A\a%}'"$PROMPT"$'%{\e]133;B\a%}'
 有効にすると、開始時にコマンド名、終了時にコマンド名・終了状態・所要時間・ログファイル名を通知します。開始時と終了時の両方に、接続先（ssh の Host エイリアスや screen のデバイス名）、アドレス（ssh_config で解決した HostName）、kuroko を起動したローカルのユーザー名も載せます。`include_args` を有効にすると開始時と終了時にコマンドラインと接続先のログインユーザーも送信します。`include_log` を有効にすると、終了時に Discord にはテキストを添付（8 MiB を超える場合は末尾 8 MiB）、Slack には末尾 2,500 バイトを送ります。圧縮ログは展開され、外部に送るログとコマンドは常にマスキングされます。
 
 環境変数の `KUROKO_NOTIFIER`、`KUROKO_WEBHOOK_URL`、`KUROKO_NOTIFIER_INCLUDE_ARGS`、`KUROKO_NOTIFIER_INCLUDE_LOG` でそれぞれ上書きできます。通知を無効にするタイプは `none` です。
-
-### 終了後のフックでログを NAS にコピーする
-
-`~/.kuroko/config.json` に次の設定を加えると、セッションの終了通知後、古いログを削除する前にスクリプトを実行します。各引数はシェルを介さずに渡します。作業ディレクトリはログのあるディレクトリで、標準入力は `/dev/null` です。
-
-```json
-{
-  "hooks": {
-    "post_session": { "command": ["~/.kuroko/hooks/copy-to-nas.sh"] }
-  }
-}
-```
-
-次の例を `~/.kuroko/hooks/copy-to-nas.sh` に保存し、`chmod 700 ~/.kuroko/hooks/copy-to-nas.sh` で実行権限を付けます。共有先の `/Volumes/team-nas/kuroko` は事前に用意してください。外部とログを共有する場合は `redaction.enabled` を有効にすることを推奨します。
-
-```sh
-#!/bin/sh
-set -eu
-[ -n "$KUROKO_CASE" ] || exit 0
-share=/Volumes/team-nas/kuroko
-[ -d "$share" ] || { echo "共有先が見つかりません: $share" >&2; exit 1; }
-# 案件番号に / や .. が含まれても、共有先直下の一つのディレクトリに収める。
-name=$(printf '%s' "$KUROKO_CASE" | tr '/' '+')
-dest="$share/case-$name"
-mkdir -p "$dest"
-cp "$KUROKO_LOG_PATH" "$dest/$KUROKO_SESSION_ID-${KUROKO_LOG_PATH##*/}"
-```
-
-フックは起動元の環境を引き継ぎます。通知用の Webhook URL は渡しません。次の変数には今回のセッションの値を設定します。
-
-| 変数 | 値 |
-|------|----|
-| `KUROKO_LOG_PATH` | 保存したログの絶対パス。圧縮後は `.log.gz` |
-| `KUROKO_SESSION_ID` | ログヘッダーのセッション ID |
-| `KUROKO_CASE` | 案件番号。指定がなければ空 |
-| `KUROKO_OPERATOR` | ログヘッダーの作業者名 |
-| `KUROKO_COMMAND` | ラップしたコマンドのファイル名（引数を除く） |
-| `KUROKO_TARGET` | 通知に使う接続先名（例：`admin@edge01` の場合は `edge01`）。接続先名が空ならログヘッダーの接続先 |
-| `KUROKO_EXIT_CODE` | ラップしたコマンドの終了コード |
-| `KUROKO_LOG_INCOMPLETE` | ログの書き込みまたはクローズに失敗したら `1`、正常なら `0` |
-| `KUROKO_DURATION_SEC` | セッションの所要時間（秒） |
-| `KUROKO_HOOK_MODE` | `sync` または `async` |
-
-フックの標準出力と標準エラーは端末に表示します。実行結果と出力末尾の 4 KiB は `~/.kuroko/hooks.log` に 1 回 1 行の JSON で記録します。フックが失敗すると警告が表示され、kuroko はラップしたコマンドの終了コードを返します。
-
-フックの実行中に `Ctrl+C` を押すと、フックのプロセスグループを停止し、実行結果に `"canceled": true` を記録します。
-
-### バックグラウンド実行（`async`）
-
-`"mode": "async"` を指定すると、kuroko はフックの完了を待たずに終了します。フックは端末から切り離した内部プロセス（`kuroko __hook-run`）が実行し、標準入出力は破棄されます。タイムアウトの既定は `sync` が 30 秒、`async` が 600 秒です（`timeout_sec` で変更できます）。結果は `sync` と同じく `~/.kuroko/hooks.log` に `"mode": "async"` で記録します。
-
-フック実行中のログはローテーションで削除されません。フックが終わると削除の対象に戻ります。
-
-バックグラウンドの失敗は、その場では見えません。失敗（終了コードが 0 以外、タイムアウト、中断、起動失敗）すると `~/.kuroko/hooks.failed` に 1 行追記します。次にセッションを開始したとき、次の警告を一度だけ表示してこのファイルを削除します。
-
-```
-[kuroko] 2 post_session hook(s) failed since last run → ~/.kuroko/hooks.log
-```
-
-`sync` でも、端末が閉じられて（SIGHUP で）セッションが終了した場合は、出力先が無いため自動的に `async` に切り替えて実行します。
 
 ## 旧ログと設定の移行
 

@@ -12,25 +12,15 @@ import (
 	"github.com/nagayon-935/kuroko/internal/textwidth"
 )
 
-func TestSelectorCaseAndOperator(t *testing.T) {
+func TestSelectorFiltersByOperator(t *testing.T) {
 	s := LogSelector{items: []selectorItem{
-		{name: "new.log", summary: logstore.Summary{Command: "ssh", Case: "INC-482", Operator: "tanaka@noc"}},
+		{name: "new.log", summary: logstore.Summary{Operator: "tanaka@noc"}},
 		{name: "legacy.log"},
 	}}
-	for _, query := range []string{"inc-482", "TANAKA@NOC"} {
-		s.searchQuery = query
-		s.updateFilter()
-		if len(s.filtered) != 1 || s.filtered[0].name != "new.log" {
-			t.Fatalf("filter %q matched %+v", query, s.filtered)
-		}
-	}
-	s.selected = -1 // measure the plain row without selection styling
-	for _, w := range []int{12, 32, 80} {
-		s.width = w
-		row := s.rowText(0)
-		if textwidth.String(row) != w || (w == 80 && !strings.Contains(row, "[INC-482]")) {
-			t.Errorf("width %d: row %q", w, row)
-		}
+	s.searchQuery = "TANAKA@NOC"
+	s.updateFilter()
+	if len(s.filtered) != 1 || s.filtered[0].name != "new.log" {
+		t.Fatalf("filter %q matched %+v", s.searchQuery, s.filtered)
 	}
 }
 

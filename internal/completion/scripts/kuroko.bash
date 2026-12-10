@@ -94,8 +94,8 @@ _kuroko() {
 
     _kuroko_reply "" "$word" "$out"
 
-    # Global flags in the reply mean a command may follow (e.g. after --case ID).
-    if [[ "$word" != -* ]] && { [ "$cword" -eq 1 ] || [[ $'\n'"${out}"$'\n' == *$'\n--case\n'* ]]; }; then
+    # Global flags in the reply mean a command may follow (e.g. after -d DIR).
+    if [[ "$word" != -* ]] && { [ "$cword" -eq 1 ] || [[ $'\n'"${out}"$'\n' == *$'\n--log-dir\n'* ]]; }; then
         COMPREPLY+=($(compgen -c -- "${word}"))
     fi
 }

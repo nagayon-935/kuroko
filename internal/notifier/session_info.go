@@ -14,7 +14,6 @@ type SessionInfo struct {
 	User      string   // login user on the target; sent only with IncludeArgs
 	Operator  string   // local user and short hostname
 	SessionID string
-	Case      string
 }
 
 // detail is one labelled value shown in a notification.
@@ -41,7 +40,6 @@ func (cfg Config) details(info SessionInfo) []detail {
 	}
 	add("Operator", info.Operator)
 	add("Session", info.SessionID)
-	add("Case", info.Case)
 	return out
 }
 

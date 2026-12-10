@@ -34,15 +34,11 @@ func AppendCommandMeta(dst []byte, t time.Time) []byte {
 
 // FormatHeader formats the session log header block.
 func FormatHeader(s Summary) string {
-	caseLine := ""
-	if s.Case != "" {
-		caseLine = "# Case    : " + s.Case + "\n"
-	}
 	return fmt.Sprintf(
-		"%s\n# Started : %s\n# Command : %s\n# Target  : %s\n# Session : %s\n# Operator: %s\n%s# %s\n\n",
+		"%s\n# Started : %s\n# Command : %s\n# Target  : %s\n# Session : %s\n# Operator: %s\n# %s\n\n",
 		HeaderTitle,
 		s.Started.Format(time.RFC3339Nano),
-		s.Command, s.Target, s.SessionID, s.Operator, caseLine,
+		s.Command, s.Target, s.SessionID, s.Operator,
 		SeparatorRule,
 	)
 }

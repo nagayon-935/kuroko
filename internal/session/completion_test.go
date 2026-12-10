@@ -56,7 +56,7 @@ func TestWriteCompletionHandlesRotationRemoval(t *testing.T) {
 }
 
 func TestLogWriterTracksFailureForCompletion(t *testing.T) {
-	s, err := New(&config.Config{LogDir: t.TempDir()}, []string{"echo"}, "")
+	s, err := New(&config.Config{LogDir: t.TempDir()}, []string{"echo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestLogWriterTracksFailureForCompletion(t *testing.T) {
 }
 
 func TestFinishCompletionUsesCompressedPath(t *testing.T) {
-	s, err := New(&config.Config{LogDir: t.TempDir(), Storage: config.StorageConfig{CompressOnClose: true}}, []string{"echo", "saved"}, "")
+	s, err := New(&config.Config{LogDir: t.TempDir(), Storage: config.StorageConfig{CompressOnClose: true}}, []string{"echo", "saved"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestFinishCompletionUsesCompressedPath(t *testing.T) {
 }
 
 func TestFinishSkipsCompressionWhenLogFailed(t *testing.T) {
-	s, err := New(&config.Config{LogDir: t.TempDir(), Storage: config.StorageConfig{CompressOnClose: true}}, []string{"echo", "partial"}, "")
+	s, err := New(&config.Config{LogDir: t.TempDir(), Storage: config.StorageConfig{CompressOnClose: true}}, []string{"echo", "partial"})
 	if err != nil {
 		t.Fatal(err)
 	}

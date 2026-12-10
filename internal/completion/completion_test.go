@@ -34,20 +34,7 @@ func TestCandidates(t *testing.T) {
 			name: "empty context lists subcommands and global flags",
 			ctx:  nil,
 			want: []string{"logs", "view", "export", "migrate", "grep", "help", "config", "completion",
-				"--log-dir", "-d", "--case", "--help", "-h", "--version", "-v"},
-		},
-		{
-			name: "case ID has no candidates",
-			ctx:  []string{"--case"},
-		},
-		{
-			name: "bash split equals with pending case ID",
-			ctx:  []string{"--case", "="},
-		},
-		{
-			name: "case value is consumed before subcommand",
-			ctx:  []string{"--case", "incident", "logs"},
-			want: []string{"--info", "--case"},
+				"--log-dir", "-d", "--help", "-h", "--version", "-v"},
 		},
 		{
 			name: "view lists log files from configured log dir",
@@ -66,7 +53,7 @@ func TestCandidates(t *testing.T) {
 		{
 			name: "logs offers storage info",
 			ctx:  []string{"logs"},
-			want: []string{"--info", "--case"},
+			want: []string{"--info"},
 		},
 		{
 			name: "help subcommand offers nothing",
@@ -227,16 +214,13 @@ func TestGrepAndViewFollowCandidates(t *testing.T) {
 		ctx  []string
 		want []string
 	}{
-		{"grep offers its flags", []string{"grep"}, []string{"-i", "-l", "--open", "--case"}},
-		{"grep drops a flag already given", []string{"grep", "-i"}, []string{"-l", "--open", "--case"}},
-		{"grep offers only --case once the other flags are given", []string{"grep", "-i", "-l"}, []string{"--case"}},
-		{"grep case value is free text", []string{"grep", "--case"}, nil},
-		{"grep continues flags after a case value", []string{"grep", "--case", "INC-1"}, []string{"-i", "-l", "--open"}},
-		{"grep continues flags after --case=value", []string{"grep", "--case=INC-1", "-i"}, []string{"-l", "--open"}},
+		{"grep offers its flags", []string{"grep"}, []string{"-i", "-l", "--open"}},
+		{"grep drops a flag already given", []string{"grep", "-i"}, []string{"-l", "--open"}},
+		{"grep offers nothing once both flags are given", []string{"grep", "-i", "-l"}, nil},
 		{"grep pattern is free text: nothing after it", []string{"grep", "error"}, nil},
 		{"grep flags after the pattern are not offered", []string{"grep", "-i", "error"}, nil},
 		{"grep after -- takes a pattern", []string{"grep", "--"}, nil},
-		{"grep honours global log-dir flags before it", []string{"-d", dir, "grep"}, []string{"-i", "-l", "--open", "--case"}},
+		{"grep honours global log-dir flags before it", []string{"-d", dir, "grep"}, []string{"-i", "-l", "--open"}},
 		{"view offers --follow with --last and files", []string{"view"}, []string{"session.log", "--last", "--follow", "-f", "--line"}},
 		{"after --follow files and --last are offered", []string{"view", "--follow"}, []string{"session.log", "--last"}},
 		{"after -f files and --last are offered", []string{"view", "-f"}, []string{"session.log", "--last"}},
@@ -244,10 +228,9 @@ func TestGrepAndViewFollowCandidates(t *testing.T) {
 		{"after --follow --last nothing remains", []string{"view", "--follow", "--last"}, nil},
 		{"after --last --follow nothing remains", []string{"view", "--last", "-f"}, nil},
 		{"after --follow and a file nothing remains", []string{"view", "--follow", "session.log"}, nil},
-		{"grep --open excludes -l", []string{"grep", "--open"}, []string{"-i", "--case"}},
-		{"grep -l excludes --open", []string{"grep", "-l"}, []string{"-i", "--case"}},
-		{"grep --open -i leaves --case", []string{"grep", "--open", "-i"}, []string{"--case"}},
-		{"grep nothing remains with every flag", []string{"grep", "--open", "-i", "--case", "X"}, nil},
+		{"grep --open excludes -l", []string{"grep", "--open"}, []string{"-i"}},
+		{"grep -l excludes --open", []string{"grep", "-l"}, []string{"-i"}},
+		{"grep --open -i nothing remains", []string{"grep", "--open", "-i"}, nil},
 		{"after --line N files and --last are offered", []string{"view", "--line", "12"}, []string{"session.log", "--last"}},
 		{"after --line=N files and --last are offered", []string{"view", "--line=12"}, []string{"session.log", "--last"}},
 		{"the line number itself is free text", []string{"view", "--line"}, nil},
@@ -303,10 +286,8 @@ func TestNestedStorageCompletion(t *testing.T) {
 		want []string
 	}{
 		{[]string{"view"}, []string{relative, "--last", "--follow", "-f", "--line"}},
-		{[]string{"logs"}, []string{"--info", "--case"}},
+		{[]string{"logs"}, []string{"--info"}},
 		{[]string{"logs", "--info"}, nil},
-		{[]string{"logs", "--case"}, nil},
-		{[]string{"logs", "--case", "INC-1"}, nil},
 		{[]string{"migrate"}, []string{"--from"}},
 	} {
 		if got := Candidates(tt.ctx, cfg, ""); !reflect.DeepEqual(got, tt.want) {

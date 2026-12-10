@@ -50,15 +50,11 @@ storage.rotation.max_age_days: %d
 storage.rotation.max_total_size_mb: %d
 storage.compress_on_close: %t
 storage.compress_threshold_mb: %d
-hooks.post_session configured: %t
-hooks.post_session.mode: %s
-hooks.post_session.timeout_sec: %d
 `, report.LogDir, report.Redaction.Enabled, report.Banner.Enabled, len(report.Banner.Rules),
 		report.Notifier.Type, webhook,
 		report.Notifier.IncludeLog, report.Notifier.IncludeArgs,
 		report.Storage.Rotation.Enabled, report.Storage.Rotation.MaxAgeDays, report.Storage.Rotation.MaxTotalSizeMB,
-		report.Storage.CompressOnClose, report.Storage.CompressThresholdMB,
-		len(report.Hooks.PostSession.Command) > 0, report.Hooks.PostSession.Mode, report.Hooks.PostSession.TimeoutSeconds())
+		report.Storage.CompressOnClose, report.Storage.CompressThresholdMB)
 	if len(report.Issues) > 0 {
 		return 1
 	}

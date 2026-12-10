@@ -46,8 +46,8 @@ _kuroko() {
     cands=("${(@)cands:#}")
     (( ${#cands} )) && compadd -- "${cands[@]}"
 
-    # Global flags in the reply mean a command may follow (e.g. after --case ID).
-    if [[ "${words[CURRENT]}" != -* ]] && (( CURRENT == 2 || ${cands[(I)--case]} )); then
+    # Global flags in the reply mean a command may follow (e.g. after -d DIR).
+    if [[ "${words[CURRENT]}" != -* ]] && (( CURRENT == 2 || ${cands[(I)--log-dir]} )); then
         _command_names -e
     fi
     return 0

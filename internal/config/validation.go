@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -68,34 +65,6 @@ func (r *Report) validate(typeSource string) {
 			warn(path+"color", "expected one of "+strings.Join(slices.Sorted(maps.Keys(ansiColor)), ", "))
 		}
 	}
-	h := r.Hooks.PostSession
-	if h.Mode != "sync" && h.Mode != "async" {
-		warn("hooks.post_session.mode", "expected sync or async")
-	}
-	if h.TimeoutSec < 0 {
-		warn("hooks.post_session.timeout_sec", "must be zero or greater")
-	}
-	if len(h.Command) > 0 {
-		if _, err := HookExecutable(h.Command[0]); err != nil {
-			warn("hooks.post_session.command[0]", err.Error())
-		}
-	}
-}
-
-// HookExecutable resolves the executable before switching to the log directory.
-func HookExecutable(name string) (string, error) {
-	if rest, ok := strings.CutPrefix(name, "~/"); ok {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		name = filepath.Join(home, rest)
-	}
-	path, err := exec.LookPath(name)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Abs(path)
 }
 
 func unknownKeys(data []byte) ([]Issue, error) {

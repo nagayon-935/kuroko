@@ -11,10 +11,8 @@ import (
 	"github.com/nagayon-935/kuroko/internal/completion"
 	"github.com/nagayon-935/kuroko/internal/config"
 	"github.com/nagayon-935/kuroko/internal/console"
-	"github.com/nagayon-935/kuroko/internal/hook"
 	"github.com/nagayon-935/kuroko/internal/launcher"
 	"github.com/nagayon-935/kuroko/internal/session"
-	"github.com/nagayon-935/kuroko/internal/sessionmeta"
 )
 
 // version is overridden at build time via -ldflags "-X main.version=v1.2.3"
@@ -37,25 +35,21 @@ Usage:
 
 Options:
   -d, --log-dir <dir>   Save logs to <dir> (overrides config and env var)
-      --case <ID>       Record a case ID for the session (overrides KUROKO_CASE)
   -h, --help            Show this help
   -v, --version         Show version
 
 Examples:
   kuroko ssh user@hostname
   kuroko -d /tmp/logs ssh user@hostname
-  kuroko --case INC-482 ssh user@hostname
   kuroko --log-dir ~/work/logs screen /dev/ttyUSB0 115200
   kuroko bash
   kuroko logs           List saved logs
   kuroko logs --info    Show storage root, counts and disk usage
-  kuroko logs --case INC-482  List only logs recorded with that case ID
   kuroko migrate        Verify and migrate legacy logs and config to ~/.kuroko
   kuroko view <logfile>  View a saved log session interactively
   kuroko view --last     View the most recent session
   kuroko view --follow --last  Follow the most recent session as it runs (-f)
   kuroko grep -i 'error|down'  Search all saved logs (-l: names only)
-  kuroko grep --case INC-482 'error'  Search only logs with that case ID
   kuroko grep --open -i 'error'  Open the match in the viewer (pick one if several)
   kuroko view --last --line 120  Open at raw line 120 (a line number from grep)
   kuroko export --last --command 1 -o command.txt  Export a command and output
@@ -71,10 +65,6 @@ still rewrite.
 kuroko grep prints <path>:<line>:<text> per match (Go/RE2 syntax). It exits 0 if
 anything matched, 1 if nothing matched, and 2 on any error (including logs that
 could not be read).
-
-kuroko logs --case and kuroko grep --case <ID> use only logs whose header Case
-equals the ID exactly (older logs without a Case are excluded). logs --case
-exits 1 when nothing matches and cannot be combined with --info.
 
 kuroko grep --open collects the matches and opens the command whose output
 contains the line: the viewer directly for one match, a list to choose from
@@ -93,7 +83,6 @@ Priority: --log-dir flag > $KUROKO_LOG_DIR > config.json > default
 
 Environment variables:
   KUROKO_LOG_DIR                Override log directory
-  KUROKO_CASE                   Default case ID for recorded sessions
   KUROKO_NOTIFIER               Notifier type: none | discord | slack  (default: none)
   KUROKO_WEBHOOK_URL            Webhook URL for discord/slack notifier
   KUROKO_NOTIFIER_INCLUDE_ARGS  Include command arguments in notifications (true/false)
@@ -118,14 +107,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var logDir string
 	fs.StringVar(&logDir, "log-dir", "", "")
 	fs.StringVar(&logDir, "d", "", "")
-	var caseID string
-	fs.Func("case", "", func(value string) error {
-		if !sessionmeta.ValidCase(value) {
-			return fmt.Errorf("case ID must be 1–64 characters from A-Z, a-z, 0-9, or -_.:/")
-		}
-		caseID = value
-		return nil
-	})
 
 	var showHelp, showVersion bool
 	fs.BoolVar(&showHelp, "help", false, "")
@@ -200,11 +181,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return fail(stderr, "completion error: %v", err)
 		}
 		return 0
-	case "__hook-run":
-		if err := hook.Supervise(rest[1:]); err != nil {
-			return fail(stderr, "hook supervisor: %v", err)
-		}
-		return 0
 	case "__complete":
 		// Hidden helper invoked by the shell completion script; not
 		// listed in usage. rest[1:] is the already-typed context
@@ -223,14 +199,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, "config error: %v", err)
 	}
 
-	if caseID == "" {
-		caseID = os.Getenv("KUROKO_CASE")
-		if !sessionmeta.ValidCase(caseID) {
-			console.Fwarnf(stderr, "ignoring invalid KUROKO_CASE")
-			caseID = ""
-		}
-	}
-	sess, err := session.New(cfg, rest, caseID)
+	sess, err := session.New(cfg, rest)
 	if err != nil {
 		return fail(stderr, "session error: %v", err)
 	}

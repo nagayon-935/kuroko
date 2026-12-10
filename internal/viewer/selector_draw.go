@@ -34,10 +34,6 @@ func (s *LogSelector) rowText(r int) string {
 
 	item := s.filtered[listRow]
 	ts := item.started().Format("2006-01-02 15:04:05")
-	stamp := "[" + ts + "]"
-	if item.summary.Case != "" {
-		stamp += " [" + textwidth.Truncate(tui.Plain(item.summary.Case), s.width/3) + "]"
-	}
 	sizeStr := formatSize(item.size)
 	name := tui.Plain(item.name)
 
@@ -48,11 +44,11 @@ func (s *LogSelector) rowText(r int) string {
 		if !item.summary.Started.IsZero() && !item.summary.Ended.IsZero() {
 			duration = item.summary.Duration().Round(time.Second).String()
 		}
-		text = fmt.Sprintf("%s %-8s %-7s %s  (%s) %s", stamp, item.status(), duration, tui.Plain(item.summary.Target), sizeStr, name)
+		text = fmt.Sprintf("[%s] %-8s %-7s %s  (%s) %s", ts, item.status(), duration, tui.Plain(item.summary.Target), sizeStr, name)
 	case item.readError:
-		text = fmt.Sprintf("%s unreadable (%s) %s", stamp, sizeStr, name)
+		text = fmt.Sprintf("[%s] unreadable (%s) %s", ts, sizeStr, name)
 	default:
-		text = fmt.Sprintf("%s (%-8s) %s", stamp, sizeStr, name)
+		text = fmt.Sprintf("[%s] (%-8s) %s", ts, sizeStr, name)
 	}
 	return tui.FormatListRow(text, s.width, listRow == s.selected)
 }

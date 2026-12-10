@@ -33,6 +33,5 @@ func (s *Session) notifyInfo() notifier.SessionInfo {
 		User:      s.target.User,
 		Operator:  s.log.Header.Operator,
 		SessionID: s.log.Header.SessionID,
-		Case:      s.log.Header.Case,
 	}
 }

@@ -53,8 +53,8 @@ function __kuroko_complete
         printf '%s\n' $out
     end
 
-    # Global flags in the reply mean a command may follow (e.g. after --case ID).
-    if test (count $tokens) -eq 1; or contains -- --case $out
+    # Global flags in the reply mean a command may follow (e.g. after -d DIR).
+    if test (count $tokens) -eq 1; or contains -- --log-dir $out
         if test -n "$cur"; and not string match -q -- '-*' "$cur"
             complete -C "$cur"
         end
