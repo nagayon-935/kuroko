@@ -7,7 +7,18 @@ import (
 	"github.com/nagayon-935/kuroko/internal/config"
 )
 
-const configUsage = "usage: kuroko config check\nShows effective settings and reports configuration issues.\n"
+const configUsage = `usage: kuroko config check
+Show effective settings and report configuration issues.
+
+Log directory, in order of precedence:
+  --log-dir, KUROKO_LOG_DIR, log_dir in ~/.kuroko/config.json, ~/.kuroko/logs/
+
+Notification environment variables:
+  KUROKO_NOTIFIER               none (default), discord, or slack
+  KUROKO_WEBHOOK_URL            Webhook URL for Discord or Slack
+  KUROKO_NOTIFIER_INCLUDE_ARGS  Include command arguments (true/false)
+  KUROKO_NOTIFIER_INCLUDE_LOG   Include log content at session end (true/false)
+`
 
 func runConfig(args []string, logDir string, stdout, stderr io.Writer) int {
 	if isHelpFlag(args) {

@@ -26,7 +26,22 @@ var (
 	openPicker = viewer.RunPicker
 )
 
-const grepUsage = "usage: kuroko grep [-i] [-l | --open] <pattern>\nSearches all saved logs for a Go (RE2) regular expression.\n  -i  case-insensitive\n  -l  print only the names of logs with a match\n  --open  open the match in the viewer (a list to choose from when there are several)\nExit status: 0 if anything matched and nothing failed, 1 if nothing matched,\n2 on any error (including logs that could not be read, even if others matched).\n"
+const grepUsage = `usage: kuroko grep [-i] [-l | --open] <pattern>
+Search saved logs with a Go (RE2) regular expression. Each match is printed
+as <path>:<line>:<text>. Line numbers start at 1.
+
+  -i      Ignore case
+  -l      Print only the paths of logs with matches
+  --open  Open a single match in the viewer. For multiple matches, choose from
+          the first 10,000 in a terminal. Press Enter to open or q/Esc to quit.
+
+Exit status: 0 for a match, 1 for no matches, 2 for any error (including an
+unreadable log, even if another log matched).
+
+Examples:
+  kuroko grep -i 'error|down'
+  kuroko grep --open -i 'error'
+`
 
 // Exit statuses of kuroko grep, following grep(1).
 const (

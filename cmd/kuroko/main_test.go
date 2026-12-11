@@ -253,25 +253,29 @@ func TestRunGrepHelpExitsZero(t *testing.T) {
 	}
 }
 
-func TestUsageMentionsNewCommands(t *testing.T) {
+func TestUsageListsCommandsAndHelp(t *testing.T) {
 	isolate(t)
 	_, stdout, _ := runCLI(t, "--help")
-	for _, want := range []string{"view --follow --last", "grep -i 'error|down'", "completion <bash|zsh|fish>", "one screen"} {
+	for _, want := range []string{"Commands:", "  logs ", "  view ", "  grep ", "  export ", "  config check ", "  migrate ", "  completion ", "kuroko help <subcommand>"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("usage lacks %q", want)
 		}
 	}
 }
 
-func TestUsageMentionsOpenAndLine(t *testing.T) {
+func TestSubcommandHelpIncludesDetails(t *testing.T) {
 	isolate(t)
-	_, stdout, _ := runCLI(t, "--help")
-	for _, want := range []string{"grep --open", "view --last --line"} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("usage lacks %q", want)
+	for topic, details := range map[string][]string{
+		"view":       {"--follow", "--line", "one screen"},
+		"grep":       {"--open", "<path>:<line>:<text>", "Exit status"},
+		"completion": {"bash|zsh|fish", "kuroko completion bash"},
+		"config":     {"--log-dir", "KUROKO_LOG_DIR", "KUROKO_NOTIFIER"},
+	} {
+		_, stdout, _ := runCLI(t, "help", topic)
+		for _, want := range details {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("help %s lacks %q", topic, want)
+			}
 		}
-	}
-	if !strings.Contains(grepUsage, "--open") {
-		t.Error("grep usage lacks --open")
 	}
 }

@@ -9,7 +9,20 @@ import (
 	"github.com/nagayon-935/kuroko/internal/viewer"
 )
 
-const viewUsage = "usage: kuroko view [--follow | --line N] (--last | <logfile>)\nOpens a saved log in the split-pane viewer, or streams it with --follow (-f).\n  --last      open the most recent session\n  -f, --follow  stream the log to stdout until the session ends\n  --line N    open at 1-based raw log line N (cannot be combined with --follow)\n"
+const viewUsage = `usage: kuroko view [--follow | --line N] (--last | <logfile>)
+Open a session in the interactive viewer. Press q to quit.
+
+  --last        Select the most recent session
+  --line N      Open at raw log line N (numbered from 1, as in kuroko grep)
+  -f, --follow  Stream the log to stdout until the session ends or you press Ctrl+C
+
+Live output can trail the terminal by about one screen while rows can still
+be redrawn.
+
+Examples:
+  kuroko view --follow --last
+  kuroko view session.log --line 120
+`
 
 // runView implements `kuroko view`: --follow streams the log, --line opens
 // the viewer at a line, otherwise the plain viewer runs. Argument and log

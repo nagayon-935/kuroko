@@ -27,66 +27,32 @@ func init() {
 	}
 }
 
-const usage = `kuroko — transparent terminal session logger
+const usage = `kuroko — record terminal sessions and browse their logs
 
 Usage:
-  kuroko [options]                    Choose an SSH or serial connection
-  kuroko [options] <command> [args...]
-
-Options:
-  -d, --log-dir <dir>   Save logs to <dir> (overrides config and env var)
-  -h, --help            Show this help
-  -v, --version         Show version
+  kuroko [options]                       Choose an SSH or serial connection
+  kuroko [options] <program> [args...]   Run a program and record its output
+  kuroko [options] <subcommand> [args...]
 
 Examples:
-  kuroko ssh user@hostname
-  kuroko -d /tmp/logs ssh user@hostname
-  kuroko --log-dir ~/work/logs screen /dev/ttyUSB0 115200
-  kuroko bash
-  kuroko logs           List saved logs
-  kuroko logs --info    Show storage root, counts and disk usage
-  kuroko migrate        Verify and migrate legacy logs and config to ~/.kuroko
-  kuroko view <logfile>  View a saved log session interactively
-  kuroko view --last     View the most recent session
-  kuroko view --follow --last  Follow the most recent session as it runs (-f)
-  kuroko grep -i 'error|down'  Search all saved logs (-l: names only)
-  kuroko grep --open -i 'error'  Open the match in the viewer (pick one if several)
-  kuroko view --last --line 120  Open at raw line 120 (a line number from grep)
-  kuroko export --last --command 1 -o command.txt  Export a command and output
-  kuroko export <logfile>  Export an entire session to stdout
-  kuroko config check   Show effective settings and report configuration issues
-  kuroko completion <bash|zsh|fish>  Print a shell completion script
+  kuroko ssh user@hostname    # Record an SSH session
+  kuroko view --last          # Review it after disconnecting
 
-kuroko view --follow streams the log like tail -f and exits when the session
-ends or on Ctrl+C. Output trails the live session by up to about one screen
-height, because the logger holds back recent rows that cursor-up redraws may
-still rewrite.
+Commands:
+  logs          Choose a saved session from an interactive list
+  view          Open a saved log or follow a live session
+  grep          Search saved logs by regular expression
+  export        Write a session or a single command and its output as text
+  config check  Show effective settings and report configuration issues
+  migrate       Move legacy logs and config to ~/.kuroko
+  completion    Print a shell completion script for bash, zsh, or fish
 
-kuroko grep prints <path>:<line>:<text> per match (Go/RE2 syntax). It exits 0 if
-anything matched, 1 if nothing matched, and 2 on any error (including logs that
-could not be read).
+Options:
+  -d, --log-dir <dir>  Set the log directory (default: ~/.kuroko/logs/)
+  -h, --help           Show this help
+  -v, --version        Show the version
 
-kuroko grep --open collects the matches and opens the command whose output
-contains the line: the viewer directly for one match, a list to choose from
-for several (first 10000). Enter opens, q/Esc quits. It needs a terminal, and
-cannot be combined with -l. kuroko view [--last | <logfile>] --line N does the
-same for a line number as grep prints it (N counts every line of the raw log);
-it cannot be combined with --follow.
-
-Logs are saved to ~/.kuroko/logs/ by default.
-
-Shell completion (bash):
-  eval "$(kuroko completion bash)"                                    # current shell only
-  kuroko completion bash > ~/.local/share/bash-completion/completions/kuroko  # permanent
-
-Priority: --log-dir flag > $KUROKO_LOG_DIR > config.json > default
-
-Environment variables:
-  KUROKO_LOG_DIR                Override log directory
-  KUROKO_NOTIFIER               Notifier type: none | discord | slack  (default: none)
-  KUROKO_WEBHOOK_URL            Webhook URL for discord/slack notifier
-  KUROKO_NOTIFIER_INCLUDE_ARGS  Include command arguments in notifications (true/false)
-  KUROKO_NOTIFIER_INCLUDE_LOG   Attach/quote session log in end notifications (true/false)
+Run 'kuroko help <subcommand>' for details, e.g. 'kuroko help grep'.
 `
 
 func synopsis(usage string) string {
@@ -239,7 +205,16 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-const completionUsage = "usage: kuroko completion [bash|zsh|fish]\nPrints a shell completion script (defaults to bash).\n"
+const completionUsage = `usage: kuroko completion [bash|zsh|fish]
+Print a completion script for the selected shell (default: bash).
+
+To load completions in the current bash session:
+  eval "$(kuroko completion bash)"
+
+To install them for future bash sessions with bash-completion:
+  mkdir -p ~/.local/share/bash-completion/completions
+  kuroko completion bash > ~/.local/share/bash-completion/completions/kuroko
+`
 
 func runCompletion(args []string, stdout, stderr io.Writer) error {
 	if isHelpFlag(args) {

@@ -14,7 +14,16 @@ import (
 	"github.com/nagayon-935/kuroko/internal/viewer"
 )
 
-const exportUsage = "usage: kuroko export [--last | <logfile>] [--command N] [-o <file>]\nWithout --command, exports the entire session. Without -o, writes to stdout.\n"
+const exportUsage = `usage: kuroko export (--last | <logfile>) [--command N] [-o <file>]
+Write the full session to stdout by default.
+
+  --last               Select the most recent session
+  --command N          Export command N and its output (numbered from 1)
+  -o, --output <file>  Write to a file
+
+Example:
+  kuroko export --last --command 1 -o command.txt
+`
 
 func resolveLogArgument(args []string, logDir string) (string, error) {
 	return logstore.ResolveViewFile(args, func() (string, error) { return resolveLogDir(logDir) })
