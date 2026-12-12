@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNestedEnumerationResolutionAndInfo(t *testing.T) {
@@ -87,5 +88,47 @@ func TestLatestIncludesNestedArchives(t *testing.T) {
 	writeLog(t, filepath.Join(root, "old.log"), sessionLog("2026-10-15T10:00:00+09:00", "2026-10-15T10:01:00+09:00", "old", 0))
 	if got, err := LatestLogFile(root); err != nil || got != path {
 		t.Fatalf("latest=%s,%v", got, err)
+	}
+}
+
+func TestLatestLogFileIdenticalTimestampsPicksGreaterFullPath(t *testing.T) {
+	root := t.TempDir()
+	text := sessionLog("2026-10-08T10:00:00+09:00", "2026-10-08T10:00:01+09:00", "router", 0)
+	a := filepath.Join(root, "ssh", "a", "same.log")
+	b := filepath.Join(root, "ssh", "b", "same.log")
+	when := time.Date(2026, 10, 8, 1, 0, 0, 0, time.UTC)
+	for _, p := range []string{a, b} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeLog(t, p, text)
+		if err := os.Chtimes(p, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := LatestLogFile(root); err != nil || got != b {
+		t.Fatalf("latest=%s,%v; want %s", got, err, b)
+	}
+}
+
+func TestLatestLogFileHeaderlessLogUsesModTime(t *testing.T) {
+	root := t.TempDir()
+	headed := filepath.Join(root, "headed.log")
+	plain := filepath.Join(root, "plain.log")
+	writeLog(t, headed, sessionLog("2026-10-08T10:00:00+09:00", "2026-10-08T10:01:00+09:00", "r", 0))
+	writeLog(t, plain, "no header here\n")
+	newer := time.Date(2026, 10, 9, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(plain, newer, newer); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LatestLogFile(root); err != nil || got != plain {
+		t.Fatalf("latest=%s,%v; want %s", got, err, plain)
+	}
+	older := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(plain, older, older); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LatestLogFile(root); err != nil || got != headed {
+		t.Fatalf("latest=%s,%v; want %s", got, err, headed)
 	}
 }

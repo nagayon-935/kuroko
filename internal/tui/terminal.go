@@ -74,6 +74,18 @@ func (t *Terminal) Resume() error {
 	return nil
 }
 
+// RunNested suspends the terminal, calls run (typically a nested full-screen
+// view that sets up the terminal itself), then resumes exactly once. run's
+// error and the resume error are returned separately; callers should treat
+// resumeErr as fatal (the terminal could not be reclaimed) before looking at
+// viewErr.
+func (t *Terminal) RunNested(run func() error) (viewErr, resumeErr error) {
+	t.Suspend()
+	viewErr = run()
+	resumeErr = t.Resume()
+	return viewErr, resumeErr
+}
+
 // Close leaves the alternate screen and restores the original terminal
 // mode.
 func (t *Terminal) Close() {

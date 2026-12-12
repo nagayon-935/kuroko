@@ -26,21 +26,10 @@ func (s *LogSelector) loop() error {
 }
 
 func (s *LogSelector) handleMouse(t *tui.Terminal, m tui.Mouse) error {
-	switch m.Button {
-	case tui.MouseWheelUp:
-		s.moveSelection(-1)
-	case tui.MouseWheelDown:
-		s.moveSelection(1)
-	case tui.MouseLeft:
-		if m.Release {
-			return nil
-		}
-		if idx := tui.BodyClickIndex(m.Y, s.listScroll, len(s.filtered)); idx >= 0 {
-			if idx == s.selected {
-				return s.openSelected(t)
-			}
-			s.selected = idx
-		}
+	next, open := tui.ListMouse(m, s.selected, s.listScroll, len(s.filtered))
+	s.selected = next
+	if open {
+		return s.openSelected(t)
 	}
 	return nil
 }
@@ -72,8 +61,7 @@ func (s *LogSelector) handleKey(t *tui.Terminal, b byte) (quit bool, err error) 
 	if tui.IsQuitKey(key) {
 		return true, nil
 	}
-	if nav, ok := tui.ParseNav(key); ok {
-		s.selected = tui.StepIndex(s.selected, len(s.filtered), s.bodyHeight(), nav)
+	if s.navigate(key) {
 		return false, nil
 	}
 	switch b {
@@ -92,9 +80,17 @@ func (s *LogSelector) handleKey(t *tui.Terminal, b byte) (quit bool, err error) 
 
 // handleEscapeKey applies arrow, Home/End, and PageUp/PageDown keys.
 func (s *LogSelector) handleEscapeKey(key []byte) {
-	if nav, ok := tui.ParseNav(key); ok {
-		s.selected = tui.StepIndex(s.selected, len(s.filtered), s.bodyHeight(), nav)
+	s.navigate(key)
+}
+
+// navigate moves the selection for a vertical navigation key and reports
+// whether key was one.
+func (s *LogSelector) navigate(key []byte) bool {
+	next, ok := tui.ListNavigation(key, s.selected, len(s.filtered), s.bodyHeight())
+	if ok {
+		s.selected = next
 	}
+	return ok
 }
 
 // openSelected runs the log viewer for the selected entry, handing it the
@@ -107,10 +103,9 @@ func (s *LogSelector) openSelected(t *tui.Terminal) error {
 	fullPath := filepath.Join(s.logDir, s.filtered[s.selected].name)
 
 	// The sub-viewer sets up raw mode itself.
-	t.Suspend()
-	viewErr := Run(fullPath)
-	if err := t.Resume(); err != nil {
-		return err
+	viewErr, resumeErr := t.RunNested(func() error { return Run(fullPath) })
+	if resumeErr != nil {
+		return resumeErr
 	}
 
 	var problems []string

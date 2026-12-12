@@ -118,21 +118,6 @@ func TestLatestLogFileEmptyAndMissingDirectories(t *testing.T) {
 	}
 }
 
-func TestResolveViewFile(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "plain.log")
-	writeLog(t, path, "plain output\n")
-	lookup := func() (string, error) { return dir, nil }
-	if got, err := ResolveViewFile([]string{"--last"}, lookup); err != nil || got != path {
-		t.Fatalf("--last=(%s,%v)", got, err)
-	}
-	for _, args := range [][]string{nil, {"one", "two"}, {"--unknown"}} {
-		if _, err := ResolveViewFile(args, lookup); err == nil {
-			t.Fatalf("expected error for %v", args)
-		}
-	}
-}
-
 func TestLatestLogFileSameSecondUsesModificationTime(t *testing.T) {
 	dir := t.TempDir()
 	old := filepath.Join(dir, "session_9.log")

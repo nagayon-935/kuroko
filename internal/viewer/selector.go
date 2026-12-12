@@ -1,7 +1,6 @@
 package viewer
 
 import (
-	"cmp"
 	"fmt"
 	"runtime"
 	"slices"
@@ -121,11 +120,7 @@ func scanEntry(entry logstore.LogFile) *selectorItem {
 
 func (s *LogSelector) applySortOrder(items []selectorItem) {
 	slices.SortFunc(items, func(a, b selectorItem) int {
-		c := cmp.Or(
-			a.started().Compare(b.started()),
-			a.modTime.Compare(b.modTime),
-			cmp.Compare(a.name, b.name),
-		)
+		c := a.orderKey().Compare(b.orderKey())
 		if s.sortDesc {
 			return -c
 		}
@@ -152,24 +147,19 @@ func (s *LogSelector) updateFilter() {
 	s.selected = tui.ClampIndex(s.selected, len(s.filtered))
 }
 
-func (s *LogSelector) moveSelection(delta int) {
-	if len(s.filtered) == 0 {
-		return
-	}
-	s.selected = tui.ClampIndex(s.selected+delta, len(s.filtered))
-}
-
 // bodyHeight returns the number of rows available for the log list,
 // reserving tui.ChromeHeight rows for the header, spacer, and footer.
 func (s *LogSelector) bodyHeight() int {
 	return tui.BodyHeight(s.height)
 }
 
+// orderKey identifies the item chronologically; ties break on the display name.
+func (item selectorItem) orderKey() logstore.OrderKey {
+	return logstore.NewOrderKey(item.summary.Started, item.modTime, item.name)
+}
+
 func (item selectorItem) started() time.Time {
-	if !item.summary.Started.IsZero() {
-		return item.summary.Started
-	}
-	return item.modTime
+	return item.orderKey().Started
 }
 
 func (item selectorItem) status() string {
