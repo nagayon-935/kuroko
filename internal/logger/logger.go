@@ -265,10 +265,3 @@ func (l *Logger) SetScreenRows(rows int) {
 	}
 	_ = l.flushLocked(l.term.rows.setLimit(rows))
 }
-
-// InAltScreen returns true if a full-screen application (like vim) is active.
-func (l *Logger) InAltScreen() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.altScreen
-}

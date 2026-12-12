@@ -56,6 +56,24 @@ func (b *lineBuffer) visibleEnd() int {
 	return end
 }
 
+// visibleLenExceeds reports whether visibleEnd() > limit without rendering the
+// row or scanning past limit+1 cells in the common case.
+func (b *lineBuffer) visibleLenExceeds(limit int) bool {
+	end := min(b.col, len(b.cells))
+	if end > limit {
+		return true
+	}
+	if !b.steppedBack {
+		return false
+	}
+	for i := end; i < len(b.cells) && b.cells[i] != gapCell; i++ {
+		if i >= limit && b.cells[i] != ' ' {
+			return true
+		}
+	}
+	return false
+}
+
 // textInto renders the row, reusing dst's backing array when large enough.
 func (b *lineBuffer) textInto(dst []byte) []byte {
 	return renderLineInto(dst, b.cells[:b.visibleEnd()])

@@ -15,15 +15,6 @@ import (
 const ansiReset = "\x1b[0m"
 const ansiBold = "\x1b[1m"
 
-// writeBanner renders the session-start banner to w.
-// It is a package-level function (not method) to keep it easily testable.
-func writeBanner(w io.Writer, args []string, cfg *config.Config) {
-	if !cfg.Banner.Enabled {
-		return
-	}
-	writeBannerFor(w, args, logger.ResolveTarget(args), cfg)
-}
-
 // writeBannerFor renders the banner for an already resolved target, so the
 // session resolves it once for the banner and the notifications.
 func writeBannerFor(w io.Writer, args []string, target logger.Target, cfg *config.Config) {

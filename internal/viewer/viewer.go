@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/nagayon-935/kuroko/internal/logger"
 	"github.com/nagayon-935/kuroko/internal/logstore"
 	"github.com/nagayon-935/kuroko/internal/tui"
 )
@@ -176,56 +175,6 @@ func (v *Viewer) scrollToLine(targetLine int, bodyHeight int) {
 			v.outputScroll = 0
 		}
 	}
-}
-
-// parseCommands returns the commands recorded by "# kuroko:cmd:" metadata
-// lines in data, each with the byte offset of its metadata line. Lines are
-// scanned in place (LF-separated, including a final line without LF); only
-// metadata lines are converted.
-func parseCommands(data []byte) []CommandMetadata {
-	var cmds []CommandMetadata
-	for pos := 0; pos <= len(data); {
-		line, rest, found := bytes.Cut(data[pos:], []byte{'\n'})
-		if logstore.IsCommandMeta(line) {
-			timestamp, command, inline := parseCommandMeta(line)
-			if !inline && found {
-				next, _, _ := bytes.Cut(rest, []byte{'\n'})
-				command = commandFromLine(next)
-			}
-			cmds = append(cmds, CommandMetadata{Timestamp: timestamp, Command: command, Offset: int64(pos)})
-		}
-		if !found {
-			break
-		}
-		pos += len(line) + 1
-	}
-	return cmds
-}
-
-// parseCommandMeta splits metadata line meta into its timestamp and, for the
-// older "timestamp|command" format, its command (inline=true). The current
-// format stores only the timestamp: the command is on the following line,
-// for the caller to read with commandFromLine.
-func parseCommandMeta(meta []byte) (timestamp, command string, inline bool) {
-	payload := string(bytes.TrimSuffix(meta, []byte{'\r'})[len(logstore.CommandMetaPrefix):])
-	if ts, cmd, ok := strings.Cut(payload, "|"); ok {
-		return ts, cleanCommand(cmd), true
-	}
-	return payload, "", false
-}
-
-// commandFromLine extracts the command from the line logged after a metadata
-// line (prompt + command), or the whole line when no prompt is recognised.
-// The line is intentionally not CR-trimmed before prompt splitting.
-func commandFromLine(line []byte) string {
-	if _, cmd, _ := logger.SplitAnyPrompt(line); len(cmd) > 0 {
-		return cleanCommand(string(cmd))
-	}
-	return cleanCommand(string(line))
-}
-
-func cleanCommand(command string) string {
-	return strings.TrimSpace(strings.ReplaceAll(command, "\r", ""))
 }
 
 func (v *Viewer) updateFilter() {

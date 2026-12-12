@@ -65,6 +65,20 @@ func (r *legacyRedactor) redact(line []byte) []byte {
 	line = legacyRedactSubmatch(line, bearerTokenPattern, 1, []byte("[TOKEN_REDACTED]"))
 	line = legacyRedactSubmatch(line, sqlPasswordPattern, 1, []byte("[PASSWORD_REDACTED]"))
 	line = legacyRedactSubmatch(line, nwKeywordSecretPattern, 1, []byte("[SECRET_REDACTED]"))
-	line = legacyRedactSubmatch(line, nwBareSecretPattern, 1, []byte("[SECRET_REDACTED]"))
+	line = legacyRedactBareSecret(line)
+	return line
+}
+
+func legacyRedactBareSecret(line []byte) []byte {
+	if nwBareSecretPattern.Match(line) {
+		return legacyRedactSubmatch(line, nwBareSecretPattern, 1, []byte("[SECRET_REDACTED]"))
+	}
+	if prompt, cmd, ok := SplitAnyPrompt(line); ok && nwBareSecretPattern.Match(cmd) {
+		masked := legacyRedactSubmatch(cmd, nwBareSecretPattern, 1, []byte("[SECRET_REDACTED]"))
+		out := make([]byte, 0, len(prompt)+len(masked))
+		out = append(out, prompt...)
+		out = append(out, masked...)
+		return out
+	}
 	return line
 }

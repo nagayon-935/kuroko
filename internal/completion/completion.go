@@ -226,46 +226,54 @@ func exportCandidates(args []string, logDir string) []string {
 	return result
 }
 
-// viewCandidates follows view's flags, which must precede its log file
-// (flag parsing stops at the first non-flag word): --last replaces the
-// file, --follow/-f and --line N may be combined with either but not with
-// each other. The line number is free text, so nothing is offered for it.
+// viewCandidates follows view's flags, which may appear before or after its
+// log file: --last replaces the file, and --follow/-f and --line N may be
+// combined with either but not with each other. The line number is free text,
+// so nothing is offered for it.
 func viewCandidates(args []string, logDir string) []string {
-	var hasLast, hasFollow, hasLine bool
+	var hasFile, hasLast, hasFollow, hasLine bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if !strings.HasPrefix(arg, "-") || arg == "-" || arg == "--" {
-			return nil // the log file was given (or "--" ended the flags)
+		if arg == "--" {
+			if i+1 < len(args) || hasFile || hasLast {
+				return nil
+			}
+			return logFileNames(logDir)
+		}
+		if arg == "-" || !strings.HasPrefix(arg, "-") {
+			if hasFile || hasLast {
+				return nil
+			}
+			hasFile = true
+			continue
 		}
 		name, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
 		switch name {
 		case "last":
+			if hasFile {
+				return nil
+			}
 			hasLast = true
 		case "follow", "f":
 			hasFollow = true
 		case "line":
 			hasLine = true
 			if !hasValue {
-				if i+1 >= len(args) {
+				var ok bool
+				if _, i, ok = consumeFlagValue(args, i); !ok {
 					return nil // completing the line number itself
 				}
-				i++
 			}
 		default:
 			return nil
 		}
 	}
 	var result []string
-	if !hasLast {
+	if !hasFile && !hasLast {
 		result = append(logFileNames(logDir), "--last")
 	}
-	if !hasFollow {
-		if !hasLine {
-			result = append(result, "--follow", "-f")
-		}
-	}
-	if !hasLine && !hasFollow {
-		result = append(result, "--line")
+	if !hasFollow && !hasLine {
+		result = append(result, "--follow", "-f", "--line")
 	}
 	return result
 }

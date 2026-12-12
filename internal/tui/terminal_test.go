@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -218,5 +219,58 @@ func TestRunLoopDrawsAndStopsOnQuit(t *testing.T) {
 	}
 	if draws < 2 || len(seen) < 2 || seen[len(seen)-1] != "q" {
 		t.Errorf("draws=%d seen=%v", draws, seen)
+	}
+}
+
+func TestRunNestedSuspendsRunsAndResumesOnce(t *testing.T) {
+	tty := withPTY(t)
+	cooked := getState(t, tty)
+	tm, err := Open()
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer tm.Close()
+	raw := getState(t, tty)
+	want := errors.New("viewer failed")
+	calls := 0
+
+	viewErr, resumeErr := tm.RunNested(func() error {
+		calls++
+		if got := getState(t, tty); got != cooked {
+			t.Error("terminal was not restored to cooked mode while run executes")
+		}
+		return want
+	})
+
+	if calls != 1 {
+		t.Errorf("run called %d times, want 1", calls)
+	}
+	if !errors.Is(viewErr, want) || resumeErr != nil {
+		t.Errorf("viewErr=%v resumeErr=%v; want %v, nil", viewErr, resumeErr, want)
+	}
+	if got := getState(t, tty); got != raw {
+		t.Error("terminal was not returned to raw mode")
+	}
+}
+
+func TestRunNestedReportsResumeFailureAlongsideViewError(t *testing.T) {
+	tty := withPTY(t)
+	tm, err := Open()
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	want := errors.New("viewer failed")
+
+	// Closing the tty inside run makes the subsequent MakeRaw fail.
+	viewErr, resumeErr := tm.RunNested(func() error {
+		tty.Close()
+		return want
+	})
+
+	if resumeErr == nil {
+		t.Fatal("expected a resume error when the terminal is gone")
+	}
+	if !errors.Is(viewErr, want) {
+		t.Errorf("viewErr=%v, want it preserved alongside resumeErr", viewErr)
 	}
 }

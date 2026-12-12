@@ -93,7 +93,7 @@ echo 'hostname default.example'
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			address, hostname := TargetDetails(tt.args)
+			address, hostname := ResolveTarget(tt.args).Details()
 
 			if address != "edge" || hostname != tt.want {
 				t.Errorf("got (%q, %q), want (%q, %q)", address, hostname, "edge", tt.want)
