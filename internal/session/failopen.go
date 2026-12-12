@@ -13,14 +13,14 @@ import (
 // This exists because runWithPTY/runPlain tee output through
 // io.MultiWriter(stdout, log): MultiWriter aborts the whole copy on the
 // first error or short write from any writer, which would stall the PTY
-// drain and hang the foreground terminal if the log destination fails
-// (e.g. disk full). PTY transparency to the terminal must never depend on
-// the log succeeding.
+// drain and hang the child process if either destination fails (e.g. disk
+// full on the log, or EIO/broken pipe on stdout).
 type failOpenWriter struct {
 	w         io.Writer
 	warnOnce  sync.Once
 	failed    atomic.Bool
 	onFailure func()
+	warn      func(error) // if nil, emits the default log write error warning
 }
 
 func newFailOpenWriter(w io.Writer) *failOpenWriter {
@@ -39,7 +39,11 @@ func (f *failOpenWriter) Write(p []byte) (int, error) {
 				if err == nil {
 					err = io.ErrShortWrite
 				}
-				console.Warnf("log write error: %v (logging disabled for remainder of session)", err)
+				if f.warn != nil {
+					f.warn(err)
+				} else {
+					console.Warnf("log write error: %v (logging disabled for remainder of session)", err)
+				}
 			})
 		}
 	}

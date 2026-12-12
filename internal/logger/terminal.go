@@ -20,11 +20,12 @@ type terminal struct {
 	prompts  promptTracker
 	redactor *redactor // nil when redaction is disabled
 
-	pendingCR   bool         // \r was the last control char seen; defer reset until next char
-	esc         escapeParser // escape sequence in progress, possibly split across feed calls
-	runeBuf     []byte       // incomplete UTF-8 rune carried across feed calls
-	lineScratch []byte       // reusable buffer for rendering the current line
-	metaScratch []byte       // reusable buffer for formatting command metadata
+	pendingCR   bool              // \r was the last control char seen; defer reset until next char
+	esc         escapeParser      // escape sequence in progress, possibly split across feed calls
+	runeBuf     [utf8.UTFMax]byte // incomplete UTF-8 rune carried across feed calls
+	runeLen     int               // valid prefix length in runeBuf
+	lineScratch []byte            // reusable buffer for rendering the current line
+	metaScratch []byte            // reusable buffer for formatting command metadata
 }
 
 func newTerminal(out io.Writer, redactionEnabled, networkMode bool) *terminal {
@@ -69,6 +70,9 @@ func (t *terminal) feed(data []byte) error {
 			continue
 		}
 		if b == 0x1b {
+			if t.runeLen > 0 {
+				t.flushRuneBuf()
+			}
 			if t.pendingCR {
 				t.snapshotLine()
 			}
@@ -78,6 +82,9 @@ func (t *terminal) feed(data []byte) error {
 
 		switch b {
 		case '\n':
+			if t.runeLen > 0 {
+				t.flushRuneBuf()
+			}
 			// If pendingCR is set the \r was the CR half of a CRLF pair —
 			// do not reset the cursor; commit the content that is already there.
 			t.pendingCR = false
@@ -85,8 +92,14 @@ func (t *terminal) feed(data []byte) error {
 				return err
 			}
 		case '\r':
+			if t.runeLen > 0 {
+				t.flushRuneBuf()
+			}
 			t.pendingCR = true
 		case '\b':
+			if t.runeLen > 0 {
+				t.flushRuneBuf()
+			}
 			if t.pendingCR {
 				t.line.home()
 				t.pendingCR = false
@@ -94,30 +107,34 @@ func (t *terminal) feed(data []byte) error {
 			t.line.backspace()
 		default:
 			if b < 0x20 {
+				if t.runeLen > 0 {
+					t.flushRuneBuf()
+				}
 				continue // discard other non-printable control bytes
 			}
 			// Accumulate UTF-8 bytes until a full rune is available; a
 			// multi-byte character (e.g. Japanese) may be split across
 			// several PTY bytes, or even across Write() calls, since this
 			// state persists between calls.
-			var r rune
-			if b < utf8.RuneSelf && len(t.runeBuf) == 0 {
+			if b < utf8.RuneSelf && t.runeLen == 0 {
 				// ASCII outside a pending multi-byte rune is a complete
 				// rune by itself: skip the buffer round trip.
-				r = rune(b)
-			} else {
-				t.runeBuf = append(t.runeBuf, b)
-				if !utf8.FullRune(t.runeBuf) {
-					continue
+				if t.pendingCR {
+					t.snapshotLine()
 				}
-				r, _ = utf8.DecodeRune(t.runeBuf)
-				t.runeBuf = t.runeBuf[:0]
+				t.line.put(rune(b))
+				continue
 			}
-
-			if t.pendingCR {
-				t.snapshotLine()
+			t.runeBuf[t.runeLen] = b
+			t.runeLen++
+			for t.runeLen > 0 && utf8.FullRune(t.runeBuf[:t.runeLen]) {
+				r, size := utf8.DecodeRune(t.runeBuf[:t.runeLen])
+				t.runeLen = copy(t.runeBuf[:], t.runeBuf[size:t.runeLen])
+				if t.pendingCR {
+					t.snapshotLine()
+				}
+				t.line.put(r)
 			}
-			t.line.put(r)
 		}
 	}
 	return t.flushAtPrompt()
@@ -130,6 +147,9 @@ func (t *terminal) feed(data []byte) error {
 // progress, and is cheap when nothing is pending.
 func (t *terminal) flushAtPrompt() error {
 	if len(t.rows.rows) == 0 || t.rows.cursor != len(t.rows.rows) || t.line.col == 0 {
+		return nil
+	}
+	if t.line.visibleLenExceeds(t.prompts.barePromptColLimit()) {
 		return nil
 	}
 	raw := t.line.textInto(t.lineScratch[:0])
@@ -257,10 +277,26 @@ func (t *terminal) handleCSI(seq []byte) error {
 	return nil
 }
 
+// flushRuneBuf drains any incomplete UTF-8 prefix held in runeBuf when a
+// control byte, escape sequence, or EOF arrives before it can complete.
+func (t *terminal) flushRuneBuf() {
+	for t.runeLen > 0 {
+		r, size := utf8.DecodeRune(t.runeBuf[:t.runeLen])
+		t.runeLen = copy(t.runeBuf[:], t.runeBuf[size:t.runeLen])
+		if t.pendingCR {
+			t.snapshotLine()
+		}
+		t.line.put(r)
+	}
+}
+
 // finish writes out every row still held in memory, including an
 // unterminated last row, once the session has ended and no further redraw
 // can occur.
 func (t *terminal) finish() error {
+	if t.runeLen > 0 {
+		t.flushRuneBuf()
+	}
 	if err := t.rows.flush(); err != nil {
 		return err
 	}

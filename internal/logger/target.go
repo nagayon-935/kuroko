@@ -53,16 +53,6 @@ func ResolveTarget(args []string) Target {
 	return t
 }
 
-// TargetDetails returns two values:
-//   - address: full connection target as typed (e.g. "admin@router-a")
-//   - hostname: resolved canonical hostname (e.g. "router-a.dc1.example.jp")
-//
-// For non-SSH commands both values are identical.
-// The banner uses both values so operators see what they typed AND the resolved host.
-func TargetDetails(args []string) (address, hostname string) {
-	return ResolveTarget(args).Details()
-}
-
 // Details returns the banner's (address, hostname) pair for t.
 func (t Target) Details() (address, hostname string) {
 	if t.Hostname == "" {

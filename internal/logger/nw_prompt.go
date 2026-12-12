@@ -164,9 +164,10 @@ func SplitPromptInfo(line []byte) (prompt, cmd []byte, info PromptInfo) {
 }
 
 // isNetworkSessionCommand returns true when the wrapping command suggests
-// a network device session (ssh, telnet, screen, cu, minicom).
-// This gates NW prompt detection in Logger.processLine so that bare-shell
-// sessions (bash, zsh) do not pick up look-alike lines as device prompts.
+// a network device session (ssh, telnet, screen, cu, minicom, picocom).
+// This gates NW prompt detection in promptTracker.classify (and
+// promptTracker.isBarePrompt) so that bare-shell sessions (bash, zsh) do not
+// pick up look-alike lines as device prompts.
 func isNetworkSessionCommand(args []string) bool {
 	if len(args) == 0 {
 		return false

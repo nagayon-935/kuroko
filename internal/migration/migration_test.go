@@ -287,3 +287,61 @@ func TestMigrationRefusesAliasedDestinationRoot(t *testing.T) {
 	}
 	expectBytes(t, filepath.Join(root, "one.log"), data)
 }
+
+func TestMigrationMovesRawCompanionForCompressedLog(t *testing.T) {
+	home := t.TempDir()
+	old := filepath.Join(home, ".config", "kuroko", "logs")
+	compressed := gz(t, logBytes("ssh admin@core01", "admin@core01", "show version"))
+	rawData := []byte("=== write 1 (12 bytes) ===\n\"show version\"\n")
+	put(t, filepath.Join(old, "x.log.gz"), compressed)
+	put(t, filepath.Join(old, "x.log.raw"), rawData)
+
+	r, err := Run(home, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Logs != 1 || r.Files != 2 || r.SourceRemaining {
+		t.Fatalf("result = %+v; want Logs=1, Files=2, SourceRemaining=false", r)
+	}
+	destDir := filepath.Join(home, ".kuroko", "logs", "ssh", "core01")
+	expectBytes(t, filepath.Join(destDir, "x.log.gz"), compressed)
+	expectBytes(t, filepath.Join(destDir, "x.log.raw"), rawData)
+	absent(t, filepath.Join(destDir, "x.log.gz.raw"))
+	absent(t, old)
+}
+
+func TestMigrationDeduplicatesNestedSourceInsideLegacyDir(t *testing.T) {
+	home := t.TempDir()
+	old := filepath.Join(home, ".config", "kuroko", "logs")
+	sub := filepath.Join(old, "sub")
+	data := logBytes("ssh admin@edge01", "admin@edge01", "show interfaces")
+	put(t, filepath.Join(sub, "nested.log"), data)
+
+	r, err := Run(home, sub)
+	if err != nil {
+		t.Fatalf("Run(--from nested subdir) error = %v; want nil", err)
+	}
+	if r.Logs != 1 || r.Files != 1 || r.SourceRemaining {
+		t.Fatalf("result = %+v; want Logs=1, Files=1, SourceRemaining=false", r)
+	}
+	expectBytes(t, filepath.Join(home, ".kuroko", "logs", "ssh", "edge01", "nested.log"), data)
+	absent(t, old)
+}
+
+func TestMigrationDeduplicatesLegacyDirInsideSource(t *testing.T) {
+	home := t.TempDir()
+	legacyRoot := filepath.Join(home, ".config", "kuroko")
+	old := filepath.Join(legacyRoot, "logs")
+	data := logBytes("ssh admin@edge02", "admin@edge02", "show version")
+	put(t, filepath.Join(old, "inner.log"), data)
+
+	r, err := Run(home, legacyRoot)
+	if err != nil {
+		t.Fatalf("Run(--from outer legacy dir) error = %v; want nil", err)
+	}
+	if r.Logs != 1 || r.Files != 1 || r.SourceRemaining {
+		t.Fatalf("result = %+v; want Logs=1, Files=1, SourceRemaining=false", r)
+	}
+	expectBytes(t, filepath.Join(home, ".kuroko", "logs", "ssh", "edge02", "inner.log"), data)
+	absent(t, legacyRoot)
+}

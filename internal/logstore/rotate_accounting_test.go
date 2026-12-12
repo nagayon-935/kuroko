@@ -87,6 +87,39 @@ func TestRotateLogsUnidentifiableSessionNamedFileIsNeverRemoved(t *testing.T) {
 	assertExists(t, newer, true)
 }
 
+func TestRotateLogsNewerForeignFileDoesNotEvictOlderValidLog(t *testing.T) {
+	dir := t.TempDir()
+	validLog := filepath.Join(dir, "20260101_100000_ssh_router.log")
+	foreign := filepath.Join(dir, "20260101_120000_other.log")
+
+	now := time.Now()
+	older := now.Add(-2 * time.Hour)
+	validContent := FormatHeader(older.Add(-time.Minute), "ssh router", "router") +
+		strings.Repeat("v", 600<<10) +
+		FormatFooter(older, 0)
+	if err := os.WriteFile(validLog, []byte(validContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(validLog, older, older); err != nil {
+		t.Fatal(err)
+	}
+
+	foreignContent := strings.Repeat("unrelated text\n", (800<<10)/len("unrelated text\n")+1)[:800<<10]
+	if err := os.WriteFile(foreign, []byte(foreignContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(foreign, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RotateLogs(dir, 0, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	assertExists(t, validLog, true)
+	assertExists(t, foreign, true)
+}
+
 func TestRotateLogsCombinedAgeAndSizeAccounting(t *testing.T) {
 	tests := []struct {
 		name  string
