@@ -1,7 +1,6 @@
 package logger
 
 import (
-	"math"
 	"time"
 	"unicode/utf8"
 
@@ -39,15 +38,10 @@ func (t *terminal) colLimit() int {
 
 // setSpillLimit sets the spill threshold in display columns (0 means
 // maxBufferedCols) and updates the precomputed spillAt limit checked on the
-// hot path. When spill is disabled (redaction enabled in Phase 1), spillAt is
-// math.MaxInt so the buffered hot path never triggers a spill.
+// hot path.
 func (t *terminal) setSpillLimit(cols int) {
 	t.maxCols = cols
-	if t.canSpill() {
-		t.spillAt = t.colLimit()
-	} else {
-		t.spillAt = math.MaxInt
-	}
+	t.spillAt = t.colLimit()
 }
 
 func (t *terminal) chunkSize() int {
@@ -57,11 +51,11 @@ func (t *terminal) chunkSize() int {
 	return streamChunkSize
 }
 
-// canSpill reports whether the terminal may spill long rows directly to
-// rows.out. Spill is enabled only when redaction is disabled in Phase 1;
-// with redaction enabled, rows keep today's buffered behavior.
-func (t *terminal) canSpill() bool {
-	return t.redactor == nil
+func (t *terminal) ensureStreamRedactor() *lineStreamRedactor {
+	if t.streamRedactor == nil {
+		t.streamRedactor = newLineStreamRedactor(t.redactor)
+	}
+	return t.streamRedactor
 }
 
 // feedSpilled processes bytes while the current row is in Spilled mode,
@@ -185,7 +179,17 @@ func (t *terminal) beginSpill() error {
 		}
 	}
 
-	if len(out) > 0 {
+	if t.redactor != nil {
+		sr := t.ensureStreamRedactor()
+		sr.beginRow()
+		if len(out) > 0 {
+			if err := sr.write(t.rows.out, out); err != nil {
+				sr.resetForNewRow()
+				t.releaseScratch()
+				return err
+			}
+		}
+	} else if len(out) > 0 {
 		if _, err := t.rows.out.Write(out); err != nil {
 			t.releaseScratch()
 			return err
@@ -243,7 +247,12 @@ func (t *terminal) flushSpillBuf() error {
 	if len(t.spillBuf) == 0 {
 		return nil
 	}
-	_, err := t.rows.out.Write(t.spillBuf)
+	var err error
+	if t.redactor != nil {
+		err = t.streamRedactor.write(t.rows.out, t.spillBuf)
+	} else {
+		_, err = t.rows.out.Write(t.spillBuf)
+	}
 	t.spillBuf = t.spillBuf[:0]
 	return err
 }
@@ -253,6 +262,13 @@ func (t *terminal) flushSpillBuf() error {
 // oversized buffers.
 func (t *terminal) finishSpill() error {
 	err := t.flushSpillBuf()
+	if t.redactor != nil {
+		if err == nil {
+			err = t.streamRedactor.end(t.rows.out)
+		} else {
+			t.streamRedactor.resetForNewRow()
+		}
+	}
 	if err == nil {
 		_, err = t.rows.out.Write(newline)
 	}

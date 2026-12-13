@@ -15,10 +15,11 @@ import (
 // newline commits the row, tagged as a command when promptTracker finds a
 // prompt on it, and masked by the redactor when redaction is enabled.
 type terminal struct {
-	line     lineBuffer
-	rows     rowWindow
-	prompts  promptTracker
-	redactor *redactor // nil when redaction is disabled
+	line           lineBuffer
+	rows           rowWindow
+	prompts        promptTracker
+	redactor       *redactor           // nil when redaction is disabled
+	streamRedactor *lineStreamRedactor // lazily allocated on first spill when redaction is enabled
 
 	pendingCR      bool              // \r was the last control char seen; defer reset until next char
 	esc            escapeParser      // escape sequence in progress, possibly split across feed calls

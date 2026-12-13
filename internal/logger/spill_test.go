@@ -69,7 +69,10 @@ func TestStep1ReleaseOversizedScratchBuffers(t *testing.T) {
 
 	t.Run("terminal commitLine and finish release oversized lineScratch", func(t *testing.T) {
 		var out bytes.Buffer
-		term := newTerminal(&out, true, false) // redaction on -> buffered path
+		term := newTerminal(&out, true, false)
+		// Raise spill threshold above longLine so this test exercises the
+		// buffered commitLine and finish scratch release paths directly.
+		term.setSpillLimit(maxRecycledScratchCap + 1024)
 
 		longLine := bytes.Repeat([]byte{'z'}, maxRecycledScratchCap+512)
 		if err := term.feed(append(append([]byte(nil), longLine...), '\n')); err != nil {
@@ -251,14 +254,14 @@ func TestSpillBoundaries(t *testing.T) {
 		}
 	})
 
-	t.Run("redaction enabled stays buffered in phase 1", func(t *testing.T) {
+	t.Run("redaction enabled spills and redacts in phase 2", func(t *testing.T) {
 		term, out := newTestSpillTerm(64, 32, true)
 		row := strings.Repeat("a", 80) + " Bearer supersecret1234567890"
 		if err := term.feed([]byte(row)); err != nil {
 			t.Fatalf("feed() error: %v", err)
 		}
-		if term.spilled {
-			t.Fatal("expected spilled=false when redaction is enabled in Phase 1")
+		if !term.spilled {
+			t.Fatal("expected spilled=true when redaction is enabled in Phase 2")
 		}
 		if err := term.feed([]byte("\n")); err != nil {
 			t.Fatalf("feed LF error: %v", err)

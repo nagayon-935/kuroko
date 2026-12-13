@@ -123,7 +123,31 @@ func (r *redactor) redact(line []byte) []byte {
 	// earlier rule (e.g. [AWS_SECRET_KEY_REDACTED]) are visible to later
 	// rules, so the keyword set is rescanned whenever a rule changes the line.
 	kw := scanRedactKeywords(line)
+	if kw == 0 {
+		return line
+	}
 	for _, rule := range redactRules {
+		if kw&rule.gate == 0 {
+			continue
+		}
+		next := rule.apply(line)
+		if !bytes.Equal(next, line) {
+			kw = scanRedactKeywords(next)
+		}
+		line = next
+	}
+	return line
+}
+
+// redactUnanchored applies only the non-anchored rules (every rule except the
+// whole-line nwBareSecretPattern pass) to a slice emitted mid-row by
+// lineStreamRedactor.
+func (r *redactor) redactUnanchored(line []byte) []byte {
+	kw := scanRedactKeywords(line)
+	if kw == 0 {
+		return line
+	}
+	for _, rule := range redactRules[:len(redactRules)-1] {
 		if kw&rule.gate == 0 {
 			continue
 		}
@@ -196,20 +220,56 @@ func RedactText(text []byte) []byte {
 }
 
 // RedactTo copies src to dst line by line with credentials masked, like
-// RedactText, without holding the whole text in memory.
+// RedactText, without holding the whole text or an arbitrarily long line in
+// memory.
 func RedactTo(dst io.Writer, src io.Reader) error {
 	var r redactor
+	var sr *lineStreamRedactor
 	br := bufio.NewReader(src)
+	streaming := false
 	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			body, hasNewline := bytes.CutSuffix(line, []byte("\n"))
-			out := r.redact(body)
-			if hasNewline {
-				out = append(out, '\n')
+		chunk, err := br.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			if sr == nil {
+				sr = newLineStreamRedactor(&r)
 			}
+			if !streaming {
+				sr.beginRow()
+				streaming = true
+			}
+			if werr := sr.write(dst, chunk); werr != nil {
+				sr.resetForNewRow()
+				return werr
+			}
+			continue
+		}
+		if streaming {
+			body, hasNewline := bytes.CutSuffix(chunk, []byte("\n"))
+			if len(body) > 0 {
+				if werr := sr.write(dst, body); werr != nil {
+					sr.resetForNewRow()
+					return werr
+				}
+			}
+			if werr := sr.end(dst); werr != nil {
+				return werr
+			}
+			if hasNewline {
+				if _, werr := dst.Write(newline); werr != nil {
+					return werr
+				}
+			}
+			streaming = false
+		} else if len(chunk) > 0 {
+			body, hasNewline := bytes.CutSuffix(chunk, []byte("\n"))
+			out := r.redact(body)
 			if _, werr := dst.Write(out); werr != nil {
 				return werr
+			}
+			if hasNewline {
+				if _, werr := dst.Write(newline); werr != nil {
+					return werr
+				}
 			}
 		}
 		if errors.Is(err, io.EOF) {
