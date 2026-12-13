@@ -4,6 +4,7 @@ import "testing"
 
 func TestListMouse(t *testing.T) {
 	left := func(y int) Mouse { return Mouse{Button: MouseLeft, X: 1, Y: y} }
+	const bodyH = 10
 	tests := []struct {
 		name                    string
 		m                       Mouse
@@ -26,15 +27,17 @@ func TestListMouse(t *testing.T) {
 		{"release on selected does not open", Mouse{Button: MouseLeft, Y: ChromeHeight, Release: true}, 0, 0, 10, 0, false},
 		{"click above body", left(ChromeHeight - 1), 3, 0, 10, 3, false},
 		{"click past last row", left(ChromeHeight + 10), 3, 0, 10, 3, false},
+		{"click on footer bar with offscreen items is ignored", left(ChromeHeight + bodyH), 3, 0, 30, 3, false},
+		{"click on footer bar does not open offscreen selected item", left(ChromeHeight + bodyH), bodyH, 0, 30, bodyH, false},
 		{"other button", Mouse{Button: 2, Y: ChromeHeight}, 3, 0, 10, 3, false},
 		{"malformed report", Mouse{Button: -1}, 3, 0, 10, 3, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			next, open := ListMouse(tt.m, tt.selected, tt.scroll, tt.count)
+			next, open := ListMouse(tt.m, tt.selected, bodyH, tt.scroll, tt.count)
 			if next != tt.wantNext || open != tt.wantOpen {
-				t.Fatalf("ListMouse(%+v, sel=%d, scroll=%d, n=%d) = (%d, %v); want (%d, %v)",
-					tt.m, tt.selected, tt.scroll, tt.count, next, open, tt.wantNext, tt.wantOpen)
+				t.Fatalf("ListMouse(%+v, sel=%d, bodyH=%d, scroll=%d, n=%d) = (%d, %v); want (%d, %v)",
+					tt.m, tt.selected, bodyH, tt.scroll, tt.count, next, open, tt.wantNext, tt.wantOpen)
 			}
 		})
 	}

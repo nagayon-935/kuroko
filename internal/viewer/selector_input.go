@@ -26,7 +26,7 @@ func (s *LogSelector) loop() error {
 }
 
 func (s *LogSelector) handleMouse(t *tui.Terminal, m tui.Mouse) error {
-	next, open := tui.ListMouse(m, s.selected, s.listScroll, len(s.filtered))
+	next, open := tui.ListMouse(m, s.selected, s.bodyHeight(), s.listScroll, len(s.filtered))
 	s.selected = next
 	if open {
 		return s.openSelected(t)

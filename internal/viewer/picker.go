@@ -74,7 +74,7 @@ func (p *matchPicker) handleInput(key []byte) pickerAction {
 }
 
 func (p *matchPicker) handleMouse(m tui.Mouse) pickerAction {
-	next, open := tui.ListMouse(m, p.selected, p.scroll, len(p.matches))
+	next, open := tui.ListMouse(m, p.selected, p.bodyHeight(), p.scroll, len(p.matches))
 	p.selected = next
 	if open {
 		return pickerOpen

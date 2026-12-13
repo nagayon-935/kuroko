@@ -185,25 +185,22 @@ func (p *promptTracker) classify(out []byte) ([]byte, bool) {
 	if p.marked {
 		return p.classifyMarked(out)
 	}
-	var hasCommand bool
 	if prompt, cmd := SplitPrompt(out); prompt != nil {
 		// Case 1: Shell prompt (bash/zsh/…).
 		p.storedPrompt = append(p.storedPrompt[:0], prompt...)
-		hasCommand = len(cmd) > 0
-	} else if p.networkMode {
+		return out, len(cmd) > 0
+	}
+	if p.networkMode {
 		// Case 1b: Network device prompt (Cisco/Arista/Juniper/…).
 		// NW devices do not perform readline accept-line redraws, so we
 		// detect the prompt directly from the committed line without
 		// repeating SplitPrompt.
 		if prompt, cmd, ok := splitNWPrompt(out); ok {
 			p.storedPrompt = append(p.storedPrompt[:0], prompt...)
-			hasCommand = len(cmd) > 0
+			return out, len(cmd) > 0
 		}
 	}
-	if !hasCommand {
-		out, hasCommand = p.restoreSavedPrompt(out)
-	}
-	return out, hasCommand
+	return p.restoreSavedPrompt(out)
 }
 
 // maxBarePromptCols bounds the display-column length of an unterminated row
