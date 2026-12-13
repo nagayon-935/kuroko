@@ -168,3 +168,84 @@ func BenchmarkLocateRawLine(b *testing.B) {
 		}
 	}
 }
+
+func TestParseMetadataNetworkPrompts(t *testing.T) {
+	for _, tt := range []struct{ line, command string }{
+		{"Router#show version", "show version"},
+		{"Router(config)#interface Gi0/1", "interface Gi0/1"},
+		{"user@junos> show route", "show route"},
+	} {
+		t.Run(tt.line, func(t *testing.T) {
+			cmds := parseCommands([]byte("# kuroko:cmd:2026-06-18T12:00:01+09:00\n" + tt.line + "\n"))
+			if len(cmds) != 1 {
+				t.Fatalf("commands = %v", cmds)
+			}
+			if cmds[0].Command != tt.command {
+				t.Errorf("command = %q; want %q", cmds[0].Command, tt.command)
+			}
+		})
+	}
+}
+
+func TestParseMetadataOldFormat(t *testing.T) {
+	// Backwards compatibility: "timestamp|command" format
+	content := "# kuroko:cmd:2026-01-01T12:00:00+09:00|ls\nuser@host:~$ ls\nfile.txt\n"
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "old.log")
+	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	v, err := newViewer(logPath)
+	if err != nil {
+		t.Fatalf("newViewer(): %v", err)
+	}
+	if len(v.allCmds) != 2 {
+		t.Fatalf("expected session plus 1 command, got %d", len(v.allCmds))
+	}
+	if v.allCmds[1].Command != "ls" {
+		t.Errorf("command = %q; want %q", v.allCmds[1].Command, "ls")
+	}
+}
+
+func TestParseMetadataNoPrompt(t *testing.T) {
+	// When the line after the metadata has no shell prompt, the raw line is used as command.
+	content := "# kuroko:cmd:2026-01-01T12:00:00+09:00\nno-prompt-command\n"
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "noprompt.log")
+	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	v, err := newViewer(logPath)
+	if err != nil {
+		t.Fatalf("newViewer(): %v", err)
+	}
+	if len(v.allCmds) != 2 {
+		t.Fatalf("expected session plus 1 command, got %d", len(v.allCmds))
+	}
+	if v.allCmds[1].Command != "no-prompt-command" {
+		t.Errorf("command = %q; want %q", v.allCmds[1].Command, "no-prompt-command")
+	}
+}
+
+func TestParseCommandMetaSeparatesInlineAndNextLineFormats(t *testing.T) {
+	tests := []struct {
+		meta       string
+		wantTS     string
+		wantCmd    string
+		wantInline bool
+	}{
+		{"# kuroko:cmd:2026-06-18T12:00:01+09:00|show ip route\r", "2026-06-18T12:00:01+09:00", "show ip route", true},
+		{"# kuroko:cmd:2026-06-18T12:00:01+09:00\r", "2026-06-18T12:00:01+09:00", "", false},
+	}
+	for _, tt := range tests {
+		ts, cmd, inline := parseCommandMeta([]byte(tt.meta))
+		if ts != tt.wantTS || cmd != tt.wantCmd || inline != tt.wantInline {
+			t.Errorf("parseCommandMeta(%q) = %q, %q, %v; want %q, %q, %v", tt.meta, ts, cmd, inline, tt.wantTS, tt.wantCmd, tt.wantInline)
+		}
+	}
+	if got := parseCommands([]byte("# kuroko:cmd:2026-06-18T12:00:01+09:00")); len(got) != 1 || got[0].Command != "" {
+		t.Errorf("metadata as last line without LF = %+v; want one command with empty text", got)
+	}
+}

@@ -102,14 +102,23 @@ func TestBodyHeightAndBodyClickIndex(t *testing.T) {
 	if got := BodyHeight(2); got != 1 {
 		t.Errorf("BodyHeight(2) = %d; want 1", got)
 	}
-	if got := BodyClickIndex(2, 0, 10); got != -1 {
+	if got := BodyClickIndex(2, 21, 0, 10); got != -1 {
 		t.Errorf("BodyClickIndex(2) = %d; want -1 (header/spacer)", got)
 	}
-	if got := BodyClickIndex(3, 5, 10); got != 5 {
-		t.Errorf("BodyClickIndex(3, 5, 10) = %d; want 5", got)
+	if got := BodyClickIndex(3, 21, 5, 10); got != 5 {
+		t.Errorf("BodyClickIndex(3, 21, 5, 10) = %d; want 5", got)
 	}
-	if got := BodyClickIndex(8, 5, 10); got != -1 {
-		t.Errorf("BodyClickIndex(8, 5, 10) = %d; want -1 (past count)", got)
+	if got := BodyClickIndex(8, 21, 5, 10); got != -1 {
+		t.Errorf("BodyClickIndex(8, 21, 5, 10) = %d; want -1 (past count)", got)
+	}
+	if got := BodyClickIndex(23, 21, 0, 30); got != 20 {
+		t.Errorf("BodyClickIndex(23, 21, 0, 30) = %d; want 20 (last visible body row)", got)
+	}
+	if got := BodyClickIndex(24, 21, 0, 30); got != -1 {
+		t.Errorf("BodyClickIndex(24, 21, 0, 30) = %d; want -1 (footer bar)", got)
+	}
+	if got := BodyClickIndex(24, 21, 5, 30); got != -1 {
+		t.Errorf("BodyClickIndex(24, 21, 5, 30) = %d; want -1 (scrolled footer bar)", got)
 	}
 }
 

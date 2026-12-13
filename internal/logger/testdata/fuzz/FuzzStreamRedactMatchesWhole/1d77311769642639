@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("a a a a \xe9fK\x84ᜆ\xack\xb3\x1a#\xe7\xb7\x1bl\xff\\\x0f\xe8g캤\t\x95\x84\x12\xa207v\xdb\xe2N\xed'#S\xfe\xaf }\x804t\xa4\xf8#{\x9fM\x8d\u0600\xf5\x93hyq\x8b?D?a9\xc4\x1aa a a a a a a a a a a a a a AKIAIOSFO a a a MPLE secret_key=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY12 a a a a a aDNN7EXAa a a a a a \x19\xf7\xafa a a a AKIAIOSFO a a a MPLE secret_key=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPEXBearer tok taIl")

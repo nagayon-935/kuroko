@@ -44,7 +44,7 @@ func (v *Viewer) handleMouse(m tui.Mouse) {
 		}
 		if inTimeline {
 			v.activePane = PaneTimeline
-			if idx := tui.BodyClickIndex(m.Y, v.timelineScroll, len(v.filteredIdx)); idx >= 0 {
+			if idx := tui.BodyClickIndex(m.Y, v.bodyHeight(), v.timelineScroll, len(v.filteredIdx)); idx >= 0 {
 				v.selected = idx
 				v.updateOutput()
 			}

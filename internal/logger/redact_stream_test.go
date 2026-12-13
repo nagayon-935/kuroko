@@ -138,17 +138,46 @@ func sanitizeSingleRow(data []byte) []byte {
 // unclosed / over-long secret value starting at a secret keyword) of length
 // >= limit, or an inline PEM marker after column 0 (where streaming preserves
 // the already-emitted safe prefix while whole-line replaces the entire row).
+// promptTailOverMasks mirrors handleOverflow for an overlong network prompt:
+// each overflow of a pure prompt carry cuts and keeps the anchor; the row is
+// over-masked only when a later overflow finds the prompt ended inside the
+// carry with a possible bare command after it. After a cut the carry grows
+// from its tail in testStreamChunkSize steps until it fills again.
+func promptTailOverMasks(row []byte, limit int) bool {
+	pos, size := 0, limit
+	s := lineStreamRedactor{tailBytes: testStreamTailBytes}
+	s.canAnchor, s.canAcceptPrompt = true, true
+	for {
+		s.carry = row[pos : pos+size]
+		if !s.couldStillAnchor() {
+			return false
+		}
+		if !s.keepsPromptAnchor() {
+			return s.promptTail
+		}
+		cut, splitsPending := s.overflowCut(s.carry)
+		if splitsPending {
+			return false
+		}
+		s.promptTailInMode = s.promptTailInMode || bytes.IndexByte(s.carry[:cut], '(') >= 0
+		s.promptTail = true
+		pos += cut
+		size -= cut
+		avail := len(row) - pos
+		for size < limit {
+			if size == avail {
+				return false
+			}
+			size = min(size+testStreamChunkSize, avail)
+		}
+	}
+}
+
 func hasLongSecretOrOpenMatch(row []byte, limit int) bool {
 	if beginIdx := bytes.Index(row, []byte("-----BEGIN")); beginIdx >= 0 && bytes.Contains(row[beginIdx:], []byte("PRIVATE KEY-----")) {
 		return true
 	}
-	for _, re := range []*regexp.Regexp{
-		awsAccessKeyPattern,
-		awsSecretKeyPattern,
-		bearerTokenPattern,
-		sqlPasswordPattern,
-		nwKeywordSecretPattern,
-	} {
+	for _, re := range unanchoredPatterns {
 		for _, m := range re.FindAllIndex(row, -1) {
 			if m[1]-m[0] >= limit {
 				return true
@@ -173,7 +202,89 @@ func hasLongSecretOrOpenMatch(row []byte, limit int) bool {
 			return true
 		}
 		// Unclosed secret context longer than limit can trigger overflow over-masking.
-		if os, ok := findOpenSecret(row, true); ok && len(row)-os.keywordStart >= limit {
+		if os, ok := findOpenSecret(row, true, true); ok && len(row)-os.keywordStart >= limit {
+			return true
+		}
+		// An anchored bare secret whose value still looks open when the carry
+		// first fills (the row prefix is held whole while it could anchor)
+		// discards the rest of the row by design, even if the full row later
+		// turns out not to match.
+		if os, ok := findOpenSecret(row[:limit], true, true); ok && os.discardRow {
+			return true
+		}
+		// An overlong network prompt keeps its anchor across one overflow
+		// cut; a second overflow while the tail still could anchor masks the
+		// rest of the row (handleOverflow's promptTail path).
+		if promptTailOverMasks(row, limit) {
+			return true
+		}
+		// Likewise, any secret context still open when a carry window of
+		// limit bytes fills is replaced by its placeholder on overflow. The
+		// carry can start at any earlier cut, so check every window.
+		for end := limit; end <= len(row); end++ {
+			if _, ok := findOpenSecret(row[end-limit:end], false, false); ok {
+				return true
+			}
+		}
+		// A keyword still waiting for its value when the carry fills forces
+		// a cut between keyword and value; the rest of the row is then
+		// masked by design (handleOverflow's splitsPending path).
+		s := lineStreamRedactor{tailBytes: testStreamTailBytes}
+		for end := limit; end <= len(row); end++ {
+			if _, splitsPending := s.overflowCut(row[end-limit : end]); splitsPending {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// secretValue is a secret payload and its byte span within the row; the
+// uniqueness check looks for the payload everywhere outside that span.
+type secretValue struct {
+	value []byte
+	start int
+	end   int
+}
+
+// extractSecretValues returns the secret payloads and their full match bounds.
+func extractSecretValues(row []byte) []secretValue {
+	var secrets []secretValue
+	for _, m := range awsAccessKeyPattern.FindAllIndex(row, -1) {
+		secrets = append(secrets, secretValue{row[m[0]+4 : m[1]], m[0] + 4, m[1]})
+	}
+	for _, rule := range []struct {
+		pattern *regexp.Regexp
+		group   int
+	}{
+		{awsSecretKeyPattern, 2},
+		{bearerTokenPattern, 1},
+		{sqlPasswordPattern, 1},
+		{nwKeywordSecretPattern, 1},
+	} {
+		for _, m := range rule.pattern.FindAllSubmatchIndex(row, -1) {
+			value := row[m[2*rule.group]:m[2*rule.group+1]]
+			secrets = append(secrets, secretValue{value, m[2*rule.group], m[2*rule.group+1]})
+		}
+	}
+	if m := nwBareSecretPattern.FindSubmatchIndex(row); m != nil {
+		secrets = append(secrets, secretValue{row[m[2]:m[3]], m[2], m[3]})
+	} else if _, cmd, ok := SplitAnyPrompt(row); ok {
+		if m := nwBareSecretPattern.FindSubmatchIndex(cmd); m != nil {
+			offset := len(row) - len(cmd)
+			secrets = append(secrets, secretValue{cmd[m[2]:m[3]], offset + m[2], offset + m[3]})
+		}
+	}
+	return secrets
+}
+
+func isPlaceholderSubstring(value []byte) bool {
+	for _, placeholder := range [][]byte{
+		[]byte("[AWS_ACCESS_KEY_REDACTED]"), []byte("[AWS_SECRET_KEY_REDACTED]"),
+		[]byte("[TOKEN_REDACTED]"), []byte("[PASSWORD_REDACTED]"), []byte("[SECRET_REDACTED]"),
+		pemStartedPlaceholder, pemEndedPlaceholder, pemDataPlaceholder,
+	} {
+		if bytes.Contains(placeholder, value) {
 			return true
 		}
 	}
@@ -207,9 +318,11 @@ func FuzzStreamRedactMatchesWhole(f *testing.F) {
 		strings.Repeat("a ", 40) + "tacacs-server Key 7 abcd",
 		strings.Repeat("日本語 ", 25) + "Bearer tok~123",
 		strings.Repeat("a", 230) + "enable secret 5 mypass",
+		strings.Repeat("0", 220) + "seCret_keY=" + strings.Repeat("0", 28),
 		strings.Repeat("word ", 20) + "AKIAIOSFODNN7EXAMPLE " + strings.Repeat("word ", 20) + "Bearer tok~1 " + strings.Repeat("word ", 20) + "secret_key=" + awsKey40,
 		pemBegin + " " + strings.Repeat("A", 80),
 		pemBegin + " " + strings.Repeat("A", 40) + " " + pemEnd,
+		"-----BEGIN" + strings.Repeat("0", 260) + "PRIVATE KEY-----",
 	}
 	for _, s := range seeds {
 		f.Add([]byte(s))
@@ -235,10 +348,31 @@ func FuzzStreamRedactMatchesWhole(f *testing.F) {
 					name string
 					got  []byte
 				}{{"direct", gotDirect}, {"terminal", gotTerm}} {
+					// The row may instead have been over-masked before the PEM
+					// marker was reached (the PEM key material is dropped too).
+					if len(row) >= testStreamMaxCarry && promptTailOverMasks(row, testStreamMaxCarry) &&
+						bytes.HasSuffix(pair.got, []byte("[SECRET_REDACTED]")) {
+						continue
+					}
 					if !bytes.HasSuffix(pair.got, []byte("[PEM PRIVATE KEY BLOCK STARTED - REDACTED]")) &&
 						!bytes.HasSuffix(pair.got, []byte("[PEM PRIVATE KEY BLOCK ENDED - REDACTED]")) {
 						t.Fatalf("%s PEM row did not end with PEM placeholder: row=%q got=%q", pair.name, row, pair.got)
 					}
+				}
+			}
+			for _, match := range extractSecretValues(row) {
+				secret := match.value
+				checkLong := len(secret) >= 16 && !bytes.Contains(want, secret)
+				checkUnique := !isPlaceholderSubstring(secret) && !bytes.Contains(want, secret) &&
+					!bytes.Contains(row[:match.start], secret) && !bytes.Contains(row[match.end:], secret)
+				if !checkLong && !checkUnique {
+					continue
+				}
+				if bytes.Contains(gotDirect, secret) {
+					t.Fatalf("lineStreamRedactor leaked secret %q on %q:\n got  %q\n want %q", secret, row, gotDirect, want)
+				}
+				if bytes.Contains(gotTerm, secret) {
+					t.Fatalf("terminal spill leaked secret %q on %q:\n got  %q\n want %q", secret, row, gotTerm, want)
 				}
 			}
 			return
@@ -276,7 +410,7 @@ func TestStreamRedactOverMaskLongSecrets(t *testing.T) {
 
 	t.Run("AKIA key in long whitespace-free row and across boundaries", func(t *testing.T) {
 		akia := "AKIAZ9Q8W7E6R5T4Y3U2"
-		for _, padLen := range []int{55, 60, 210, 220, 224, 240, 300} {
+		for _, padLen := range []int{55, 60, 210, 220, 221, 222, 223, 224, 240, 300} {
 			row := []byte(strings.Repeat("x", padLen) + akia + strings.Repeat("y", 100))
 			for _, mode := range []string{"direct", "terminal"} {
 				var got []byte
@@ -616,10 +750,15 @@ func TestRedactToBoundedMemory64MiB(t *testing.T) {
 
 func TestSpillMemoryBoundedRedactionOn(t *testing.T) {
 	const (
-		totalBytes = 64 << 20
-		chunkSize  = 32 << 10
-		maxGrowth  = 8 << 20
+		chunkSize = 32 << 10
+		maxGrowth = 8 << 20
 	)
+	// 16 MiB is still far past maxCarry and the spill threshold; the full
+	// 64 MiB run is too slow under the race detector, which CI always uses.
+	totalBytes := 64 << 20
+	if raceEnabled {
+		totalBytes = 16 << 20
+	}
 	chunk := bytes.Repeat([]byte{'a'}, chunkSize)
 
 	l, err := New(t.TempDir(), []string{"bash"}, true)
@@ -652,7 +791,8 @@ func TestSpillMemoryBoundedRedactionOn(t *testing.T) {
 	if l.term.streamRedactor != nil {
 		carryCap = cap(l.term.streamRedactor.carry)
 	}
-	t.Logf("64 MiB newline-free (redaction ON) HeapInuse: base=%.2f MiB, during=%.2f MiB (growth=%+.2f MiB), after=%.2f MiB (growth=%+.2f MiB); caps: cells=%d scratch=%d spillBuf=%d carry=%d",
+	t.Logf("%d MiB newline-free (redaction ON) HeapInuse: base=%.2f MiB, during=%.2f MiB (growth=%+.2f MiB), after=%.2f MiB (growth=%+.2f MiB); caps: cells=%d scratch=%d spillBuf=%d carry=%d",
+		totalBytes>>20,
 		float64(base)/(1<<20),
 		float64(during)/(1<<20),
 		float64(duringGrowth)/(1<<20),

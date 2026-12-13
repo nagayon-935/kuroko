@@ -116,9 +116,14 @@ func FormatListRow(text string, width int, selected bool) string {
 }
 
 // BodyClickIndex converts a 1-based mouse Y coordinate inside a framed view
-// (with ChromeHeight header/spacer offset) into a list index, or -1 if outside.
-func BodyClickIndex(mouseY, scroll, count int) int {
-	return ClickRowToIndex(mouseY-ChromeHeight, scroll, count)
+// (with ChromeHeight header/spacer offset and bodyHeight visible body rows)
+// into a list index, or -1 if outside.
+func BodyClickIndex(mouseY, bodyHeight, scroll, count int) int {
+	r := mouseY - ChromeHeight
+	if r < 0 || r >= bodyHeight {
+		return -1
+	}
+	return ClickRowToIndex(r, scroll, count)
 }
 
 // ClickRowToIndex converts a mouse click's on-screen row r (already

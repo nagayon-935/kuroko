@@ -47,47 +47,77 @@ func computeMaxKeywordLen(kws []string) int {
 	return m
 }
 
-// overflowCut chooses a cut index <= len(carry)-tailBytes that avoids splitting
-// UTF-8 runes, AKIA keys, AWS secret assignments, or PEM BEGIN markers.
-func (s *lineStreamRedactor) overflowCut(carry []byte) int {
-	limit := len(carry) - s.tailLimit()
-	if limit <= 0 {
-		limit = len(carry) / 2
+func (s *lineStreamRedactor) couldStillAnchor() bool {
+	if !s.canAnchor {
+		return false
 	}
-	for i := limit - 1; i >= 0; i-- {
-		if isASCIIWhitespace(carry[i]) {
-			cut := i + 1
-			if !endsWithPendingKeyword(carry[:cut]) {
-				return cut
-			}
+	if s.canAcceptPrompt {
+		if s.promptTail {
+			s.promptTailPure = couldBeNWPromptRest(s.carry, s.promptTailInMode)
+			return s.promptTailPure || couldBeAnchoredBareOrPrompt(s.withPromptStub(s.carry))
+		}
+		return couldBeAnchoredBareOrPrompt(s.carry)
+	}
+	return couldBeBareCommand(s.carry)
+}
+
+// keepsPromptAnchor reports whether an overflow cut may keep the anchored
+// state: the row is still at its start-of-prompt state and the whole carry is
+// a possible network-prompt prefix (hostname and mode bytes only), counting
+// the prompt head already emitted by an earlier cut.
+func (s *lineStreamRedactor) keepsPromptAnchor() bool {
+	if !s.canAnchor || !s.canAcceptPrompt {
+		return false
+	}
+	if s.promptTail {
+		return couldBeNWPromptRest(s.carry, s.promptTailInMode)
+	}
+	return couldBeNWPromptPrefix(s.carry)
+}
+
+// promptStub returns the bytes that stand in for the prompt head already
+// emitted by an overflow cut: a hostname letter, plus an open mode paren when
+// the cut fell inside the mode part, so the carry parses as a prompt again.
+func (s *lineStreamRedactor) promptStub() string {
+	if s.promptTailInMode {
+		return "h(c"
+	}
+	return "h"
+}
+
+func (s *lineStreamRedactor) withPromptStub(b []byte) []byte {
+	stub := s.promptStub()
+	out := make([]byte, 0, len(stub)+len(b))
+	return append(append(out, stub...), b...)
+}
+
+func (s *lineStreamRedactor) updateAnchorOnEmit(emitted []byte) {
+	if !s.canAnchor || len(emitted) == 0 {
+		return
+	}
+	if isAllASCIIWhitespace(emitted) {
+		if s.canAcceptPrompt && (emitted[0] == ' ' || emitted[0] == '\t') {
+			s.canAcceptPrompt = false
+		}
+		return
+	}
+	if s.canAcceptPrompt {
+		if _, rest, ok := SplitAnyPrompt(emitted); ok && isAllASCIIWhitespace(rest) {
+			s.canAcceptPrompt = false
+			return
 		}
 	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(carry[cut]) {
-		cut--
-	}
-	if akiaStart := max(0, cut-19); cut > akiaStart {
-		if idx := bytes.LastIndex(carry[akiaStart:cut], []byte("AKIA")); idx >= 0 && akiaStart+idx > 0 {
-			cut = akiaStart + idx
+	s.canAnchor = false
+	s.canAcceptPrompt = false
+}
+
+func isAllASCIIWhitespace(b []byte) bool {
+	for _, c := range b {
+		if !isASCIIWhitespace(c) {
+			return false
 		}
 	}
-	if awsStart := max(0, cut-64); cut > awsStart {
-		if loc := awsSecretHeadRe.FindIndex(carry[awsStart:cut]); loc != nil && awsStart+loc[0] > 0 {
-			cut = awsStart + loc[0]
-		}
-	}
-	if pemStart := max(0, cut-pemBeginLookahead); cut > pemStart {
-		if idx := bytes.LastIndex(carry[pemStart:cut], pemBeginMarker); idx >= 0 && pemStart+idx > 0 {
-			cut = pemStart + idx
-		}
-	}
-	if cut <= 0 {
-		cut = limit
-		for cut > 1 && !utf8.RuneStart(carry[cut]) {
-			cut--
-		}
-	}
-	return cut
+	return true
 }
 
 // couldBeAnchoredBareOrPrompt reports whether appending more bytes to carry
@@ -170,7 +200,11 @@ func checkBareValue(rest []byte) bool {
 	}
 	if rest[0] == '"' {
 		closeIdx := bytes.IndexByte(rest[1:], '"')
-		return closeIdx < 0 || (closeIdx >= 4 && isBareTrailing(rest[closeIdx+2:]))
+		if closeIdx < 0 || (closeIdx >= 4 && isBareTrailing(rest[closeIdx+2:])) {
+			return true
+		}
+		// Not a complete quoted value: it can still match the \S{4,}
+		// alternative of nwBareSecretPattern, checked below.
 	}
 	end := 0
 	for end < len(rest) && !isASCIIWhitespace(rest[end]) {
@@ -243,46 +277,99 @@ func couldBeNWPromptPrefix(b []byte) bool {
 	if len(b) == 0 || !isASCIILetter(b[0]) {
 		return false
 	}
-	i := 1
-	for i < len(b) && isHostByte(b[i]) {
+	return couldBeNWPromptRest(b[1:], false)
+}
+
+// promptByteClass maps each byte to the prompt character classes it belongs
+// to, so the long-prompt scan below is a table lookup per byte.
+var promptByteClass = func() (t [256]uint8) {
+	for i := range t {
+		c := byte(i)
+		if isHostByte(c) {
+			t[i] |= promptHostBit
+		}
+		if isModeByte(c) {
+			t[i] |= promptModeBit
+		}
+	}
+	return t
+}()
+
+const (
+	promptHostBit uint8 = 1 << iota
+	promptModeBit
+)
+
+// couldBeNWPromptRest reports whether rest continues a network prompt whose
+// hostname letter (and, when inMode, the "(" and first mode byte) has already
+// been consumed.
+func couldBeNWPromptRest(rest []byte, inMode bool) bool {
+	i := 0
+	if !inMode {
+		for i < len(rest) && promptByteClass[rest[i]]&promptHostBit != 0 {
+			i++
+		}
+		if i == len(rest) {
+			return true
+		}
+		if rest[i] != '(' {
+			return false
+		}
+		i++
+		if i == len(rest) {
+			return true
+		}
+		if !isASCIIAlnum(rest[i]) {
+			return false
+		}
 		i++
 	}
-	if i == len(b) {
-		return true
-	}
-	if b[i] != '(' {
-		return false
-	}
-	i++
-	if i == len(b) {
-		return true
-	}
-	if !isASCIIAlnum(b[i]) {
-		return false
-	}
-	i++
-	for i < len(b) && isModeByte(b[i]) {
+	for i < len(rest) && promptByteClass[rest[i]]&promptModeBit != 0 {
 		i++
 	}
-	return i == len(b) || (b[i] == ')' && i+1 == len(b))
+	return i == len(rest) || (rest[i] == ')' && i+1 == len(rest))
 }
 
 func couldBeShellPromptPrefix(b []byte) bool {
-	if len(b) == 0 || len(b) > maxPromptLen {
+	if len(b) == 0 || len(b) >= maxPromptLen {
 		return false
 	}
-	if b[0] == ' ' || b[0] == '\t' || b[0] == '#' || b[0] == '>' || b[0] == '.' {
+	if b[0] == ' ' || b[0] == '\t' {
 		return false
 	}
-	for i, c := range b {
+	body := b
+	// Strip at most one trailing incomplete UTF-8 rune (e.g. partial ❯, ➔, or
+	// Unicode space such as NBSP).
+	for n := 1; n <= min(len(body), utf8.UTFMax-1); n++ {
+		tail := body[len(body)-n:]
+		if utf8.RuneStart(tail[0]) {
+			if !utf8.FullRune(tail) {
+				body = body[:len(body)-n]
+			}
+			break
+		}
+	}
+	// Strip at most one trailing 1-byte prompt indicator starter waiting for ' '.
+	if len(body) > 0 {
+		switch body[len(body)-1] {
+		case '$', '#', '%', '>':
+			body = body[:len(body)-1]
+		}
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return true
+	}
+	if trimmed[0] == '#' || trimmed[0] == '>' || trimmed[0] == '.' {
+		return false
+	}
+	for _, c := range trimmed {
 		if isASCIIAlnum(c) {
 			continue
 		}
 		switch c {
 		case '_', '-', '.', '+', ' ', '@', ':', '~', '/', '[', ']', '(', ')':
 			continue
-		case '$', '#', '%', '>':
-			return i == len(b)-1
 		default:
 			return false
 		}

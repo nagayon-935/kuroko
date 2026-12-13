@@ -370,3 +370,38 @@ func TestRightPromptStaysOutOfTheCommandLine(t *testing.T) {
 		})
 	}
 }
+
+func TestLoggerClearedHistoryLineDoesNotDoubleBarePrompt(t *testing.T) {
+	tests := []struct {
+		name   string
+		prompt string
+	}{
+		{"shell dollar prompt", "user@host:~$ "},
+		{"root hash prompt", "root@host# "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l, err := New(t.TempDir(), []string{"ssh", "host"}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.Write([]byte(tt.prompt + "echo hello")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.Write([]byte("\r" + tt.prompt + "\x1b[K\r\r\n")); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.Close(0); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(l.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			content := string(data)
+			if strings.Contains(content, tt.prompt+tt.prompt) || strings.Contains(content, "# kuroko:cmd:") {
+				t.Fatalf("bare prompt after cleared input logged fake command / doubled prompt:\n%s", content)
+			}
+		})
+	}
+}
