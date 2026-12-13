@@ -84,9 +84,20 @@ func (b *lineBuffer) textToCursorInto(dst []byte) []byte {
 	return renderLineInto(dst, b.cells[:min(b.col, len(b.cells))])
 }
 
-// reset empties the row and returns the cursor to column 0.
+// maxRecycledLineCells bounds the cell slice capacity kept across rows.
+// The threshold (65536 cells = 256 KiB) is intentionally large: the goal is to
+// avoid pinning megabytes of heap after an outlier row, not to trim and
+// reallocate buffers on every moderately long row.
+const maxRecycledLineCells = 1 << 16
+
+// reset empties the row and returns the cursor to column 0, releasing an
+// oversized backing array so a single long row does not pin memory.
 func (b *lineBuffer) reset() {
-	b.cells = b.cells[:0]
+	if cap(b.cells) > maxRecycledLineCells {
+		b.cells = nil
+	} else {
+		b.cells = b.cells[:0]
+	}
 	b.col = 0
 	b.steppedBack = false
 }

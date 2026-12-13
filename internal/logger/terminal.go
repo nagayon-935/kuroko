@@ -20,12 +20,17 @@ type terminal struct {
 	prompts  promptTracker
 	redactor *redactor // nil when redaction is disabled
 
-	pendingCR   bool              // \r was the last control char seen; defer reset until next char
-	esc         escapeParser      // escape sequence in progress, possibly split across feed calls
-	runeBuf     [utf8.UTFMax]byte // incomplete UTF-8 rune carried across feed calls
-	runeLen     int               // valid prefix length in runeBuf
-	lineScratch []byte            // reusable buffer for rendering the current line
-	metaScratch []byte            // reusable buffer for formatting command metadata
+	pendingCR      bool              // \r was the last control char seen; defer reset until next char
+	esc            escapeParser      // escape sequence in progress, possibly split across feed calls
+	runeBuf        [utf8.UTFMax]byte // incomplete UTF-8 rune carried across feed calls
+	runeLen        int               // valid prefix length in runeBuf
+	lineScratch    []byte            // reusable buffer for rendering the current line
+	metaScratch    []byte            // reusable buffer for formatting command metadata
+	maxCols        int               // spill threshold in display columns; 0 means maxBufferedCols
+	spillAt        int               // precomputed spill threshold (colLimit() if spill allowed, math.MaxInt otherwise)
+	spillChunkSize int               // spill write buffer size in bytes; 0 means streamChunkSize
+	spilled        bool              // current row has spilled past colLimit() directly to rows.out
+	spillBuf       []byte            // chunk buffer for printable UTF-8 bytes while spilled
 }
 
 func newTerminal(out io.Writer, redactionEnabled, networkMode bool) *terminal {
@@ -36,6 +41,7 @@ func newTerminal(out io.Writer, redactionEnabled, networkMode bool) *terminal {
 	if redactionEnabled {
 		t.redactor = &redactor{}
 	}
+	t.setSpillLimit(0)
 	return t
 }
 
@@ -60,18 +66,45 @@ func newTerminal(out io.Writer, redactionEnabled, networkMode bool) *terminal {
 // overwrite produces fewer chars, the snapshot is committed so the prompt is
 // preserved.
 func (t *terminal) feed(data []byte) error {
-	for _, b := range data {
+	for len(data) > 0 {
+		var (
+			n   int
+			err error
+		)
+		if t.spilled {
+			n, err = t.feedSpilled(data)
+		} else {
+			n, err = t.feedBuffered(data)
+		}
+		if err != nil {
+			return err
+		}
+		data = data[n:]
+	}
+	return t.flushAtPrompt()
+}
+
+// feedBuffered processes bytes while the current row is in Buffered mode. It
+// returns the number of bytes consumed before either reaching the end of data
+// or transitioning into Spilled mode.
+func (t *terminal) feedBuffered(data []byte) (int, error) {
+	for i, b := range data {
 		if t.esc.active() {
 			if seq, done := t.esc.feed(b); done {
 				if err := t.handleEscape(seq); err != nil {
-					return err
+					return 0, err
 				}
 			}
 			continue
 		}
 		if b == 0x1b {
 			if t.runeLen > 0 {
-				t.flushRuneBuf()
+				if err := t.flushRuneBuf(); err != nil {
+					return 0, err
+				}
+				if t.spilled {
+					return i, nil
+				}
 			}
 			if t.pendingCR {
 				t.snapshotLine()
@@ -83,22 +116,37 @@ func (t *terminal) feed(data []byte) error {
 		switch b {
 		case '\n':
 			if t.runeLen > 0 {
-				t.flushRuneBuf()
+				if err := t.flushRuneBuf(); err != nil {
+					return 0, err
+				}
+				if t.spilled {
+					return i, nil
+				}
 			}
 			// If pendingCR is set the \r was the CR half of a CRLF pair —
 			// do not reset the cursor; commit the content that is already there.
 			t.pendingCR = false
 			if err := t.commitLine(); err != nil {
-				return err
+				return 0, err
 			}
 		case '\r':
 			if t.runeLen > 0 {
-				t.flushRuneBuf()
+				if err := t.flushRuneBuf(); err != nil {
+					return 0, err
+				}
+				if t.spilled {
+					return i, nil
+				}
 			}
 			t.pendingCR = true
 		case '\b':
 			if t.runeLen > 0 {
-				t.flushRuneBuf()
+				if err := t.flushRuneBuf(); err != nil {
+					return 0, err
+				}
+				if t.spilled {
+					return i, nil
+				}
 			}
 			if t.pendingCR {
 				t.line.home()
@@ -108,7 +156,12 @@ func (t *terminal) feed(data []byte) error {
 		default:
 			if b < 0x20 {
 				if t.runeLen > 0 {
-					t.flushRuneBuf()
+					if err := t.flushRuneBuf(); err != nil {
+						return 0, err
+					}
+					if t.spilled {
+						return i, nil
+					}
 				}
 				continue // discard other non-printable control bytes
 			}
@@ -123,6 +176,12 @@ func (t *terminal) feed(data []byte) error {
 					t.snapshotLine()
 				}
 				t.line.put(rune(b))
+				if t.line.col >= t.spillAt {
+					if err := t.beginSpill(); err != nil {
+						return 0, err
+					}
+					return i + 1, nil
+				}
 				continue
 			}
 			t.runeBuf[t.runeLen] = b
@@ -134,10 +193,19 @@ func (t *terminal) feed(data []byte) error {
 					t.snapshotLine()
 				}
 				t.line.put(r)
+				if t.line.col >= t.spillAt {
+					if err := t.beginSpill(); err != nil {
+						return 0, err
+					}
+					if err := t.drainSpillRuneBuf(); err != nil {
+						return 0, err
+					}
+					return i + 1, nil
+				}
 			}
 		}
 	}
-	return t.flushAtPrompt()
+	return len(data), nil
 }
 
 // flushAtPrompt writes out the pending rows once the prompt is back on the
@@ -146,7 +214,7 @@ func (t *terminal) feed(data []byte) error {
 // without waiting for the next command. It is skipped while a redraw is in
 // progress, and is cheap when nothing is pending.
 func (t *terminal) flushAtPrompt() error {
-	if len(t.rows.rows) == 0 || t.rows.cursor != len(t.rows.rows) || t.line.col == 0 {
+	if t.spilled || len(t.rows.rows) == 0 || t.rows.cursor != len(t.rows.rows) || t.line.col == 0 {
 		return nil
 	}
 	if t.line.visibleLenExceeds(t.prompts.barePromptColLimit()) {
@@ -181,10 +249,12 @@ func (t *terminal) commitLine() error {
 		out = t.redactor.redact(out)
 	}
 	if err := t.rows.commitBytes(meta, out); err != nil {
+		t.releaseScratch()
 		return err
 	}
 	t.line.reset()
 	t.prompts.lineCommitted()
+	t.releaseScratch()
 	return nil
 }
 
@@ -279,23 +349,41 @@ func (t *terminal) handleCSI(seq []byte) error {
 
 // flushRuneBuf drains any incomplete UTF-8 prefix held in runeBuf when a
 // control byte, escape sequence, or EOF arrives before it can complete.
-func (t *terminal) flushRuneBuf() {
+func (t *terminal) flushRuneBuf() error {
 	for t.runeLen > 0 {
 		r, size := utf8.DecodeRune(t.runeBuf[:t.runeLen])
 		t.runeLen = copy(t.runeBuf[:], t.runeBuf[size:t.runeLen])
+		if t.spilled {
+			if err := t.writeSpillRune(r); err != nil {
+				return err
+			}
+			continue
+		}
 		if t.pendingCR {
 			t.snapshotLine()
 		}
 		t.line.put(r)
+		if t.line.col >= t.spillAt {
+			if err := t.beginSpill(); err != nil {
+				return err
+			}
+		}
 	}
+	return nil
 }
 
 // finish writes out every row still held in memory, including an
 // unterminated last row, once the session has ended and no further redraw
 // can occur.
 func (t *terminal) finish() error {
+	defer t.releaseScratch()
 	if t.runeLen > 0 {
-		t.flushRuneBuf()
+		if err := t.flushRuneBuf(); err != nil {
+			return err
+		}
+	}
+	if t.spilled {
+		return t.finishSpill()
 	}
 	if err := t.rows.flush(); err != nil {
 		return err

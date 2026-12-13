@@ -245,9 +245,23 @@ func (p *promptTracker) isBarePrompt(line []byte) bool {
 }
 
 // lineCommitted forgets the snapshot and prompt mark of the row that was
-// just committed.
+// just committed, releasing oversized scratch buffers.
 func (p *promptTracker) lineCommitted() {
-	p.savedLine = p.savedLine[:0]
+	if cap(p.savedLine) > maxRecycledScratchCap {
+		p.savedLine = nil
+	} else {
+		p.savedLine = p.savedLine[:0]
+	}
+	if cap(p.rebuildBuf) > maxRecycledScratchCap {
+		p.rebuildBuf = nil
+	} else {
+		p.rebuildBuf = p.rebuildBuf[:0]
+	}
+	if cap(p.markedPrompt) > maxRecycledScratchCap {
+		p.markedPrompt = nil
+	} else {
+		p.markedPrompt = p.markedPrompt[:0]
+	}
 	p.marked = false
 }
 
