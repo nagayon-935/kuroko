@@ -258,3 +258,77 @@ func (p *escapeParser) feed(b byte) (escapeSeq, bool) {
 	}
 	return escapeSeq{}, false
 }
+
+// handleEscape applies the sequences that affect what the log records: CSI
+// cursor and erase controls, and OSC 133 prompt marks. Everything else
+// (colors, titles, hyperlinks, charset switches, …) is dropped.
+//
+// It returns an error only when rows had to be written out and the write
+// failed.
+func (t *terminal) handleEscape(seq escapeSeq) error {
+	switch seq.kind {
+	case '[':
+		return t.handleCSI(seq.data)
+	case ']':
+		t.handleOSC(seq.data)
+	}
+	return nil
+}
+
+// handleOSC applies OSC 133 semantic prompt marks (the FinalTerm shell
+// integration protocol emitted by fish, VS Code, WezTerm, iTerm2, kitty,
+// Ghostty and the snippets in the README): "A" starts a prompt and "B" ends
+// it, so the text between them is known to be the prompt without guessing.
+func (t *terminal) handleOSC(payload []byte) {
+	mark, ok := bytes.CutPrefix(payload, []byte("133;"))
+	if !ok || len(mark) == 0 {
+		return
+	}
+	switch mark[0] {
+	case 'A':
+		t.prompts.clearMark()
+	case 'B':
+		// The prompt ends at the cursor; anything right of it (a right
+		// prompt drawn before the mark) is not part of it.
+		raw := t.line.textToCursorInto(t.lineScratch[:0])
+		t.lineScratch = raw
+		t.prompts.markPromptEnd(raw)
+	}
+}
+
+// handleCSI applies a complete CSI sequence (seq starts with ESC [).
+func (t *terminal) handleCSI(seq []byte) error {
+	final := seq[len(seq)-1]
+	params := seq[2 : len(seq)-1]
+	if !isStandardCSIParams(params) {
+		return nil
+	}
+
+	switch final {
+	case 'K': // Clear line from cursor
+		switch string(params) {
+		case "", "0":
+			t.line.eraseToEnd()
+		case "2":
+			t.line.reset()
+		}
+	case 'C': // Cursor Forward (Right)
+		t.line.forward(csiCount(params))
+	case 'D': // Cursor Backward (Left)
+		t.line.backward(csiCount(params))
+	case 'A': // Cursor Up
+		t.rows.up(csiCount(params))
+	case 'B': // Cursor Down
+		t.rows.down(csiCount(params))
+	case 'J': // Erase in Display
+		switch string(params) {
+		case "", "0":
+			t.rows.eraseBelow()
+		case "2", "3":
+			return t.rows.eraseAll()
+		}
+	case 'P': // Delete character(s) at cursor
+		t.line.deleteChars(csiCount(params))
+	}
+	return nil
+}

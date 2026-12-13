@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nagayon-935/kuroko/internal/textwidth"
+	"github.com/nagayon-935/kuroko/internal/tui"
 )
 
 func TestFormatSize(t *testing.T) {
@@ -151,21 +152,47 @@ func TestSelectorDraw(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newSelector(): %v", err)
 	}
-	s.draw() // must not panic
+	restore := captureStdout(t)
+	s.draw()
+	plain := stripANSI(restore())
+
+	for _, want := range []string{"kuroko logs selector", "20260618_ssh_host.log"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("selector draw() missing %q:\n%s", want, plain)
+		}
+	}
+	assertLinesFitWidth(t, plain, s.width)
 }
 
 func TestSelectorDrawEmpty(t *testing.T) {
 	s := &LogSelector{logDir: "/dev/null"}
+	restore := captureStdout(t)
 	s.draw()
+	plain := stripANSI(restore())
+
+	if !strings.Contains(plain, "No saved logs") {
+		t.Errorf("empty selector draw() missing 'No saved logs':\n%s", plain)
+	}
+	assertLinesFitWidth(t, plain, s.width)
 }
 
 func TestSelectorDrawInSearch(t *testing.T) {
 	tmp := t.TempDir()
 	os.WriteFile(filepath.Join(tmp, "test.log"), []byte("log"), 0o600)
-	s, _ := newSelector(tmp)
+	s, err := newSelector(tmp)
+	if err != nil {
+		t.Fatalf("newSelector(): %v", err)
+	}
 	s.inSearch = true
 	s.searchQuery = "test"
+	restore := captureStdout(t)
 	s.draw()
+	plain := stripANSI(restore())
+
+	if !strings.Contains(plain, "Filter logs (Enter to confirm): test_") {
+		t.Errorf("selector search draw() missing filter footer:\n%s", plain)
+	}
+	assertLinesFitWidth(t, plain, s.width)
 }
 
 func TestSelectorDrawLongLine(t *testing.T) {
@@ -173,8 +200,21 @@ func TestSelectorDrawLongLine(t *testing.T) {
 	tmp := t.TempDir()
 	longName := strings.Repeat("x", 100) + ".log"
 	os.WriteFile(filepath.Join(tmp, longName), []byte("log"), 0o600)
-	s, _ := newSelector(tmp)
+	s, err := newSelector(tmp)
+	if err != nil {
+		t.Fatalf("newSelector(): %v", err)
+	}
+	restore := captureStdout(t)
 	s.draw()
+	plain := stripANSI(restore())
+
+	if !strings.Contains(plain, "...") {
+		t.Errorf("selector draw() did not truncate long filename with '...':\n%s", plain)
+	}
+	if strings.Contains(plain, longName) {
+		t.Errorf("selector draw() emitted untruncated long filename:\n%s", plain)
+	}
+	assertLinesFitWidth(t, plain, s.width)
 }
 
 // TestSelectorDrawHeaderAndFooterAlignWithWideCharacters mirrors
@@ -217,8 +257,6 @@ func TestSelectorDrawHeaderAndFooterAlignWithWideCharacters(t *testing.T) {
 	}
 }
 
-// TestRunSelectorNonTerminal verifies RunSelector propagates the MakeRaw error
-// that occurs when stdin is not a TTY (which is always the case under go test).
 // TestSelectorDrawScrollsToKeepSelectionVisible mirrors
 // TestViewerDrawScrollsToKeepSelectionVisible for LogSelector's single log
 // list: before the C1 fix, draw() always rendered items[0:bodyHeight]
@@ -254,6 +292,8 @@ func TestSelectorDrawScrollsToKeepSelectionVisible(t *testing.T) {
 	}
 }
 
+// TestRunSelectorNonTerminal verifies RunSelector propagates the MakeRaw error
+// that occurs when stdin is not a TTY (which is always the case under go test).
 func TestRunSelectorNonTerminal(t *testing.T) {
 	tmp := t.TempDir()
 	err := RunSelector(tmp)
@@ -360,5 +400,26 @@ func TestSelectorNavigationAndSearchCancel(t *testing.T) {
 	s.handleSearchKey([]byte{27})
 	if s.searchQuery != "_05" || len(s.filtered) != 1 {
 		t.Fatalf("after Esc cancel: query = %q, filtered = %d; want '_05', 1", s.searchQuery, len(s.filtered))
+	}
+}
+
+func TestSelectorClickFooterBarDoesNotSelectOffscreenRow(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 25; i++ {
+		saveViewerLog(t, dir, fmt.Sprintf("20260618_%02d.log", i), "log\n")
+	}
+	s, err := newSelector(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.width, s.height = 80, 13 // bodyHeight = 10, footer = row 13
+	s.selected = 0
+	s.listScroll = 0
+
+	if err := s.handleMouse(nil, tui.Mouse{Button: tui.MouseLeft, X: 5, Y: 13}); err != nil {
+		t.Fatalf("handleMouse(footer) error: %v", err)
+	}
+	if s.selected != 0 {
+		t.Fatalf("clicking footer bar at Y=13 changed selection from 0 to %d", s.selected)
 	}
 }
