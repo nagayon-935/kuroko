@@ -78,8 +78,7 @@ func (v *Viewer) locateRawLine(line int) (cmdIdx, display int, err error) {
 		off += bytes.IndexByte(v.logData[off:], '\n') + 1
 	}
 
-	cmdIdx = v.commandAt(int64(off))
-	start, _, _ := v.rangeBounds(cmdIdx)
+	cmdIdx, start := v.commandAt(int64(off))
 	// Count the retained (non-metadata) lines that begin before off. off is a
 	// line start, so every counted line is LF-terminated.
 	for pos := int(start); pos < off; {
@@ -90,23 +89,4 @@ func (v *Viewer) locateRawLine(line int) (cmdIdx, display int, err error) {
 		pos += nl + 1
 	}
 	return cmdIdx, display, nil
-}
-
-// commandAt returns the command (index into allCmds) whose output range
-// contains the line starting at off, or 0 (the entire session) if none does.
-func (v *Viewer) commandAt(off int64) int {
-	for idx := 1; idx < len(v.allCmds); idx++ {
-		if start, end, err := v.rangeBounds(idx); err == nil && start <= off && off < end {
-			return idx
-		}
-	}
-	// An empty line starting exactly at the footer's leading LF ends the last
-	// command's text (that LF is excluded from its range, leaving a final
-	// empty output line).
-	for idx := len(v.allCmds) - 1; idx >= 1; idx-- {
-		if start, end, err := v.rangeBounds(idx); err == nil && start < off && off == end {
-			return idx
-		}
-	}
-	return 0
 }

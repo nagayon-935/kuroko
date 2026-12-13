@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"strings"
@@ -268,5 +269,40 @@ func TestRedactEdgeCasesAndHeaderSanitization(t *testing.T) {
 	}
 	if strings.Contains(content, "\n# FakeHeader :") {
 		t.Errorf("header allowed newline injection:\n%s", content)
+	}
+}
+
+func TestRedactToBearerTildeAndPromptedBareSecret(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "bearer token with tilde (RFC 6750 b64token)",
+			in:   "Authorization: Bearer abc~private\n",
+			want: "Authorization: Bearer [TOKEN_REDACTED]\n",
+		},
+		{
+			name: "prompted bare password secret",
+			in:   "Router(config-line)#password 7 0822455D0A16\n",
+			want: "Router(config-line)#password 7 [SECRET_REDACTED]\n",
+		},
+		{
+			name: "prose mentioning password stays unchanged",
+			in:   "the password is required\n",
+			want: "the password is required\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var dst bytes.Buffer
+			if err := RedactTo(&dst, strings.NewReader(tt.in)); err != nil {
+				t.Fatalf("RedactTo() error: %v", err)
+			}
+			if got := dst.String(); got != tt.want {
+				t.Errorf("RedactTo(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
 	}
 }

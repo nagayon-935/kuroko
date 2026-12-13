@@ -155,6 +155,22 @@ func (s *Session) logWriter() *failOpenWriter {
 	return w
 }
 
+func (s *Session) stdoutWriter(w io.Writer) *failOpenWriter {
+	fw := newFailOpenWriter(w)
+	fw.warn = func(err error) {
+		console.Warnf("stdout write error: %v (continuing to drain PTY and record log)", err)
+	}
+	return fw
+}
+
+// drainPTY copies PTY output to stdout first and then to the session log until
+// ptmx closes. Both sides are wrapped fail-open so a write error or short
+// write on either (e.g. disk full on the log, or EIO on stdout) never aborts
+// io.Copy and hangs the child process. Only a log failure sets s.logFailed.
+func (s *Session) drainPTY(stdout io.Writer, ptmx io.Reader) {
+	_, _ = io.Copy(io.MultiWriter(s.stdoutWriter(stdout), s.logWriter()), ptmx)
+}
+
 func (s *Session) runWithPTY() (int, error) {
 	stdinFd := int(os.Stdin.Fd())
 	if !term.IsTerminal(stdinFd) {
@@ -191,12 +207,11 @@ func (s *Session) runWithPTY() (int, error) {
 	// server for it to leak into.
 	go func() { io.Copy(ptmx, os.Stdin) }() //nolint:errcheck
 
-	// PTY master → stdout + log file. The log side is wrapped fail-open so a
-	// log write error (e.g. disk full) never stalls this copy: an unwrapped
-	// MultiWriter aborts entirely on the first error/short write from any
-	// writer, which would stop draining the PTY and hang the child process
-	// (and this terminal) the next time it writes.
-	io.Copy(io.MultiWriter(os.Stdout, s.logWriter()), ptmx)
+	// PTY master → stdout + log file. Both sides are wrapped fail-open so a
+	// write error on either (e.g. disk full on the log, or EIO/broken pipe on
+	// stdout) never aborts MultiWriter, stops draining the PTY, and hangs the
+	// child process.
+	s.drainPTY(os.Stdout, ptmx)
 
 	return waitResult(cmd.Wait())
 }

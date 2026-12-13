@@ -14,7 +14,7 @@ import (
 // runFollow resolves the log named by args and streams it to stdout until the
 // session ends or SIGINT/SIGTERM arrives (which is a clean exit).
 func runFollow(args []string, logDir string, stdout io.Writer) error {
-	path, err := resolveLogArgument(args, logDir)
+	path, err := resolveLogArgument(args, lazyLogDir(logDir))
 	if err != nil {
 		return err
 	}

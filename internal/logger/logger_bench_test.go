@@ -56,3 +56,33 @@ func BenchmarkLoggerNetwork(b *testing.B) {
 func BenchmarkLoggerNetworkRedacted(b *testing.B) {
 	benchmarkLoggerThroughput(b, []string{"ssh", "sw1"}, true)
 }
+
+func BenchmarkLoggerLongNewlineFreeLine(b *testing.B) {
+	const chunkSize = 32 << 10
+	chunk := bytes.Repeat([]byte{'a'}, chunkSize)
+	for _, mib := range []int{2, 4, 8} {
+		total := mib << 20
+		b.Run(fmt.Sprintf("%dMiB", mib), func(b *testing.B) {
+			dir := b.TempDir()
+			b.SetBytes(int64(total))
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				l, err := New(dir, []string{"ssh", "r1"}, false)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if _, err := l.Write([]byte("$ cat x\r\nheader\r\n")); err != nil {
+					b.Fatal(err)
+				}
+				for written := 0; written < total; written += chunkSize {
+					if _, err := l.Write(chunk); err != nil {
+						b.Fatal(err)
+					}
+				}
+				if err := l.Close(0); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

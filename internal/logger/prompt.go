@@ -206,6 +206,26 @@ func (p *promptTracker) classify(out []byte) ([]byte, bool) {
 	return out, hasCommand
 }
 
+// maxBarePromptCols bounds the display-column length of an unterminated row
+// that flushAtPrompt will render and check for a bare prompt. Real bare
+// prompts (even with long paths or git status) are far shorter; skipping rows
+// past this bound avoids rendering megabyte-long newline-free output on every
+// PTY write, which would otherwise be quadratic on the synchronous PTY copy
+// path.
+const maxBarePromptCols = 512
+
+// barePromptColLimit returns the display-column threshold above which an
+// unterminated row cannot plausibly be a bare prompt. When the row carries an
+// OSC 133 prompt mark, the limit scales with len(markedPrompt) so arbitrarily
+// long marked prompts (and modest trailing whitespace) behave identically to
+// isBarePrompt's marked branch.
+func (p *promptTracker) barePromptColLimit() int {
+	if p.marked {
+		return len(p.markedPrompt) + maxBarePromptCols
+	}
+	return maxBarePromptCols
+}
+
 // isBarePrompt reports whether the unterminated row line holds a prompt with
 // no command typed after it yet: the previous command's output has ended. It
 // has no side effects, so it can run on every feed.

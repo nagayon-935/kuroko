@@ -59,16 +59,14 @@ func runView(args []string, logDir string, stdout, stderr io.Writer) (inViewer b
 	if follow && hasLine {
 		return false, errors.New("--line cannot be combined with --follow")
 	}
-	if last {
-		if len(posArgs) != 0 {
-			return false, errors.New("use either --last or a log file, not both")
-		}
-		posArgs = []string{"--last"}
+	posArgs, err = applyLastFlag(last, posArgs)
+	if err != nil {
+		return false, err
 	}
 	if follow {
 		return false, runFollow(posArgs, logDir, stdout)
 	}
-	path, err := resolveLogArgument(posArgs, logDir)
+	path, err := resolveLogArgument(posArgs, lazyLogDir(logDir))
 	if err != nil {
 		return false, err
 	}

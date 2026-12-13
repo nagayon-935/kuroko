@@ -63,8 +63,8 @@ func (p *matchPicker) handleInput(key []byte) pickerAction {
 	if tui.IsQuitKey(key) {
 		return pickerQuit
 	}
-	if nav, ok := tui.ParseNav(key); ok {
-		p.selected = tui.StepIndex(p.selected, len(p.matches), p.bodyHeight(), nav)
+	if next, ok := tui.ListNavigation(key, p.selected, len(p.matches), p.bodyHeight()); ok {
+		p.selected = next
 		return pickerNone
 	}
 	if len(key) == 1 && (key[0] == tui.KeyCR || key[0] == tui.KeyLF) {
@@ -74,28 +74,12 @@ func (p *matchPicker) handleInput(key []byte) pickerAction {
 }
 
 func (p *matchPicker) handleMouse(m tui.Mouse) pickerAction {
-	switch m.Button {
-	case tui.MouseWheelUp:
-		p.move(-1)
-	case tui.MouseWheelDown:
-		p.move(1)
-	case tui.MouseLeft:
-		if m.Release {
-			return pickerNone
-		}
-		if idx := tui.BodyClickIndex(m.Y, p.scroll, len(p.matches)); idx >= 0 {
-			if idx == p.selected {
-				return pickerOpen
-			}
-			p.selected = idx
-		}
+	next, open := tui.ListMouse(m, p.selected, p.scroll, len(p.matches))
+	p.selected = next
+	if open {
+		return pickerOpen
 	}
 	return pickerNone
-}
-
-// move shifts the selection by delta, clamped to the list.
-func (p *matchPicker) move(delta int) {
-	p.selected = tui.ClampIndex(p.selected+delta, len(p.matches))
 }
 
 func (p *matchPicker) bodyHeight() int {
@@ -107,10 +91,9 @@ func (p *matchPicker) bodyHeight() int {
 // failing to reclaim the terminal is fatal.
 func (p *matchPicker) openSelected(t *tui.Terminal) error {
 	m := p.matches[p.selected]
-	t.Suspend()
-	viewErr := RunAtLine(m.Path, m.Line)
-	if err := t.Resume(); err != nil {
-		return err
+	viewErr, resumeErr := t.RunNested(func() error { return RunAtLine(m.Path, m.Line) })
+	if resumeErr != nil {
+		return resumeErr
 	}
 	if viewErr != nil {
 		p.statusMessage = fmt.Sprintf("viewer error: %v", viewErr)

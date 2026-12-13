@@ -66,12 +66,13 @@ func cleanupSources(sources []string, legacyDirectory string) (bool, error) {
 	return remaining, nil
 }
 
+func withinDir(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func overlaps(a, b string) bool {
-	within := func(parent, child string) bool {
-		rel, err := filepath.Rel(parent, child)
-		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	}
-	return within(a, b) || within(b, a)
+	return withinDir(a, b) || withinDir(b, a)
 }
 
 func removeEmptyTree(root string) error {

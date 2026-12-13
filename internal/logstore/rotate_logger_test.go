@@ -1,6 +1,7 @@
 package logstore_test
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,5 +184,47 @@ func TestRotateNestedLogsLeavesActiveSessions(t *testing.T) {
 	}
 	if _, err := os.Stat(active.Path); err != nil {
 		t.Fatal("active log removed")
+	}
+}
+
+func TestRotateLogsLargeLimitsDoNotOverflow(t *testing.T) {
+	tests := []struct {
+		name           string
+		maxAgeDays     int
+		maxTotalSizeMB int
+	}{
+		{"maxAgeDays overflows Duration at 106752", 106752, 0},
+		{"maxAgeDays math.MaxInt", math.MaxInt, 0},
+		{"maxTotalSizeMB math.MaxInt", 0, math.MaxInt},
+	}
+	if maxMB := int64(math.MaxInt64)/(1<<20) + 1; maxMB <= int64(math.MaxInt) {
+		tests = append(tests, struct {
+			name           string
+			maxAgeDays     int
+			maxTotalSizeMB int
+		}{"maxTotalSizeMB overflows bytes", 0, int(maxMB)})
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			l, err := logger.New(dir, []string{"ssh", "router"}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.Write([]byte("hello world\n")); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.Close(0); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := logstore.RotateLogs(dir, tt.maxAgeDays, tt.maxTotalSizeMB); err != nil {
+				t.Fatalf("RotateLogs(%d, %d) error: %v", tt.maxAgeDays, tt.maxTotalSizeMB, err)
+			}
+			if _, err := os.Stat(l.Path); err != nil {
+				t.Fatalf("just-completed log was deleted for maxAgeDays=%d, maxTotalSizeMB=%d: %v",
+					tt.maxAgeDays, tt.maxTotalSizeMB, err)
+			}
+		})
 	}
 }

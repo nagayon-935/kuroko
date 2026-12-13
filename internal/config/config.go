@@ -1,12 +1,8 @@
 package config
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"strconv"
 
 	"github.com/nagayon-935/kuroko/internal/console"
 )
@@ -98,6 +94,7 @@ type Report struct {
 }
 
 // Inspect resolves the same settings as Resolve without printing warnings.
+// Stages run in priority order: defaults, config file, environment, CLI flags.
 func Inspect(opt Options) (*Report, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -105,91 +102,22 @@ func Inspect(opt Options) (*Report, error) {
 	}
 
 	paths := PathsForHome(home)
+	report := &Report{Config: defaultConfig(paths)}
 
-	cfg := &Config{
-		LogDir: paths.LogDirectory,
-		Notifier: NotifierConfig{
-			Type: "none",
-		},
-		Storage: StorageConfig{
-			CompressOnClose:     false,
-			CompressThresholdMB: 0,
-			Rotation: RotationConfig{
-				Enabled:        false,
-				MaxAgeDays:     30,
-				MaxTotalSizeMB: 1024,
-			},
-		},
-		Redaction: RedactionConfig{
-			Enabled: false,
-		},
-		Banner: BannerConfig{
-			Enabled: true,
-		},
+	if err := readConfigFile(report, paths); err != nil {
+		return nil, err
+	}
+	typeSource, err := applyEnvironment(report.Config)
+	if err != nil {
+		return nil, err
 	}
 
-	report := &Report{Config: cfg}
-
-	// 1. config.json
-	configFile := paths.ConfigFile
-	data, err := os.ReadFile(configFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		// Keep old settings available until an explicit, verified migration.
-		configFile = paths.LegacyConfigFile
-		data, err = os.ReadFile(configFile)
-		if info, statErr := os.Stat(paths.LegacyLogDirectory); statErr == nil && info.IsDir() {
-			cfg.LogDir = paths.LegacyLogDirectory
-		}
-	}
-	if err == nil {
-		if err := json.Unmarshal(data, cfg); err != nil {
-			return nil, fmt.Errorf("parsing config %s: %w", configFile, err)
-		}
-		report.File = configFile
-		report.Issues, err = unknownKeys(data)
-		if err != nil {
-			return nil, fmt.Errorf("parsing config %s: %w", configFile, err)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("reading config %s: %w", configFile, err)
-	}
-
-	// 2. environment variables
-	if v := os.Getenv("KUROKO_LOG_DIR"); v != "" {
-		cfg.LogDir = v
-	}
-	typeSource := "notifier.type"
-	if v := os.Getenv("KUROKO_NOTIFIER"); v != "" {
-		typeSource = "KUROKO_NOTIFIER"
-		cfg.Notifier.Type = v
-	}
-	if v := os.Getenv("KUROKO_WEBHOOK_URL"); v != "" {
-		cfg.Notifier.WebhookURL = v
-	}
-
-	for _, override := range []struct {
-		name  string
-		field *bool
-	}{
-		{"KUROKO_NOTIFIER_INCLUDE_LOG", &cfg.Notifier.IncludeLog},
-		{"KUROKO_NOTIFIER_INCLUDE_ARGS", &cfg.Notifier.IncludeArgs},
-	} {
-		if v, ok := os.LookupEnv(override.name); ok {
-			enabled, err := strconv.ParseBool(v)
-			if err != nil {
-				return nil, fmt.Errorf("parsing %s: %w", override.name, err)
-			}
-			*override.field = enabled
-		}
-	}
-
-	// 3. CLI flags (highest priority)
+	// CLI flags (highest priority)
 	if opt.LogDir != "" {
-		cfg.LogDir = opt.LogDir
+		report.LogDir = opt.LogDir
 	}
-
-	if cfg.Notifier.Type == "" {
-		cfg.Notifier.Type = "none"
+	if report.Notifier.Type == "" {
+		report.Notifier.Type = "none"
 	}
 	report.validate(typeSource)
 	return report, nil

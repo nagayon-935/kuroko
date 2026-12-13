@@ -2,7 +2,6 @@ package logstore
 
 import (
 	"bytes"
-	"cmp"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -282,8 +281,7 @@ func LatestLogFile(dir string) (string, error) {
 		return "", err
 	}
 	var latest string
-	var latestTime time.Time
-	var latestModified time.Time
+	var latestKey OrderKey
 	for _, entry := range entries {
 		path := entry.Path
 		info, err := entry.Info()
@@ -299,36 +297,13 @@ func LatestLogFile(dir string) (string, error) {
 		if readErr != nil {
 			continue
 		}
-		started := parseHeader(head).Started
-		if started.IsZero() {
-			started = info.ModTime()
-		}
-		modified := info.ModTime()
-		if latest == "" || cmp.Or(started.Compare(latestTime), modified.Compare(latestModified), cmp.Compare(path, latest)) > 0 {
-			latest, latestTime = path, started
-			latestModified = modified
+		key := NewOrderKey(parseHeader(head).Started, info.ModTime(), path)
+		if latest == "" || key.Compare(latestKey) > 0 {
+			latest, latestKey = path, key
 		}
 	}
 	if latest == "" {
 		return "", fmt.Errorf("no readable saved logs in %s", dir)
 	}
 	return latest, nil
-}
-
-// ResolveViewFile accepts either one log path or the convenience --last flag.
-func ResolveViewFile(args []string, logDir func() (string, error)) (string, error) {
-	if len(args) != 1 {
-		return "", fmt.Errorf("usage: kuroko view <logfile> | kuroko view --last")
-	}
-	if args[0] == "--last" {
-		dir, err := logDir()
-		if err != nil {
-			return "", err
-		}
-		return LatestLogFile(dir)
-	}
-	if strings.HasPrefix(args[0], "-") {
-		return "", fmt.Errorf("unknown view option %q (use --last or an explicit file path)", args[0])
-	}
-	return ResolveLogFile(args[0], logDir)
 }

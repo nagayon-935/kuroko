@@ -11,7 +11,7 @@ import (
 var (
 	awsAccessKeyPattern = regexp.MustCompile(`AKIA[0-9A-Z]{16}`)
 	awsSecretKeyPattern = regexp.MustCompile(`(?i)(aws_secret_access_key|secret_key|secret)\s*[:=]\s*["']?([A-Za-z0-9/+=]{40})["']?`)
-	bearerTokenPattern  = regexp.MustCompile(`(?i)Bearer\s+([a-zA-Z0-9_\-\.\+\/\\=]+)`)
+	bearerTokenPattern  = regexp.MustCompile(`(?i)Bearer\s+([a-zA-Z0-9_\-\.~\+\/\\]+=*)`)
 	sqlPasswordPattern  = regexp.MustCompile(`(?i)identified\s+by\s+'([^']+)'`)
 
 	// Network device configuration secrets (Cisco IOS/NX-OS, Arista EOS,
@@ -34,8 +34,9 @@ var (
 		`)\s+` + nwSecretValue)
 	// nwBareSecretPattern matches the generic sub-mode forms (" password 7 …"
 	// under a line, " key 7 …" under a server) only when they make up the
-	// whole row, so prose mentioning a password is left alone. Values shorter
-	// than four characters are key IDs ("key 1"), not secrets.
+	// whole row (or the command portion after a recognized prompt), so prose
+	// mentioning a password is left alone. Values shorter than four characters
+	// are key IDs ("key 1"), not secrets.
 	nwBareSecretPattern = regexp.MustCompile(`(?i)^\s*(?:password|secret|key)\s+(?:(?:\d{1,2}|sha512|sha256|md5|scrypt)\s+)?("[^"]{4,}"|\S{4,})\s*;?\s*$`)
 )
 
@@ -159,9 +160,23 @@ var redactRules = []redactRule{
 	{kwSecret | kwPassword | kwKey | kwCommunity, func(l []byte) []byte {
 		return redactSubmatch(l, nwKeywordSecretPattern, 1, []byte("[SECRET_REDACTED]"))
 	}},
-	{kwSecret | kwPassword | kwKey, func(l []byte) []byte {
-		return redactSubmatch(l, nwBareSecretPattern, 1, []byte("[SECRET_REDACTED]"))
-	}},
+	{kwSecret | kwPassword | kwKey, redactBareSecret},
+}
+
+// redactBareSecret applies nwBareSecretPattern to line as a whole, or to the
+// command portion after a recognized prompt while keeping the prompt intact.
+func redactBareSecret(line []byte) []byte {
+	if nwBareSecretPattern.Match(line) {
+		return redactSubmatch(line, nwBareSecretPattern, 1, []byte("[SECRET_REDACTED]"))
+	}
+	if prompt, cmd, ok := SplitAnyPrompt(line); ok && nwBareSecretPattern.Match(cmd) {
+		masked := redactSubmatch(cmd, nwBareSecretPattern, 1, []byte("[SECRET_REDACTED]"))
+		out := make([]byte, 0, len(prompt)+len(masked))
+		out = append(out, prompt...)
+		out = append(out, masked...)
+		return out
+	}
+	return line
 }
 
 // RedactText masks credentials in a whole log text, line by line, the same

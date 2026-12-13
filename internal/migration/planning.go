@@ -31,6 +31,11 @@ func planMigration(paths config.Paths, source string, configTransfer *transfer) 
 			return plan, err
 		}
 	}
+	sources, err := dedupeRoots(plan.sources)
+	if err != nil {
+		return plan, err
+	}
+	plan.sources = sources
 	reserved := map[string][32]byte{}
 	for _, root := range plan.sources {
 		batch, err := planLogs(root, paths.Directory, reserved)
@@ -51,10 +56,76 @@ func planMigration(paths config.Paths, source string, configTransfer *transfer) 
 	return plan, nil
 }
 
+func canonicalRoot(path string) (string, error) {
+	clean := filepath.Clean(path)
+	resolved, err := filepath.EvalSymlinks(clean)
+	if errors.Is(err, fs.ErrNotExist) {
+		return clean, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(resolved), nil
+}
+
+// dedupeRoots removes any root that is equal to or nested inside another root,
+// keeping the outermost directory so recursive scans never plan the same file
+// twice. Original paths are preserved for surviving roots so symlink checks in
+// planLogs and directory cleanup in cleanupSources keep working as expected.
+func dedupeRoots(roots []string) ([]string, error) {
+	if len(roots) <= 1 {
+		return roots, nil
+	}
+	canon := make([]string, len(roots))
+	for i, r := range roots {
+		c, err := canonicalRoot(r)
+		if err != nil {
+			return nil, err
+		}
+		canon[i] = c
+	}
+	out := make([]string, 0, len(roots))
+	for i, r := range roots {
+		dropped := false
+		for j := range roots {
+			if i == j {
+				continue
+			}
+			if canon[i] == canon[j] {
+				if j < i {
+					dropped = true
+					break
+				}
+				continue
+			}
+			if withinDir(canon[j], canon[i]) {
+				dropped = true
+				break
+			}
+		}
+		if !dropped {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// rawCompanionPath returns the debug companion path for a log file.
+// KUROKO_RAW_DEBUG creates <log>.raw alongside <log>, and later gzip
+// compression renames only the log to <log>.gz, so the companion always drops
+// any trailing ".gz" before appending ".raw".
+func rawCompanionPath(path string) string {
+	return strings.TrimSuffix(path, ".gz") + ".raw"
+}
+
 func planRawCompanions(logs []transfer, reserved map[string][32]byte) ([]transfer, error) {
 	var companions []transfer
+	seen := map[string]bool{}
 	for _, log := range logs {
-		raw := log.source + ".raw"
+		raw := rawCompanionPath(log.source)
+		if seen[raw] {
+			continue
+		}
 		data, err := fingerprint(raw)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -62,7 +133,8 @@ func planRawCompanions(logs []transfer, reserved map[string][32]byte) ([]transfe
 		if err != nil {
 			return nil, err
 		}
-		destination, err := freeDestination(log.destination+".raw", data.hash, reserved)
+		seen[raw] = true
+		destination, err := freeDestination(rawCompanionPath(log.destination), data.hash, reserved)
 		if err != nil {
 			return nil, err
 		}

@@ -6,11 +6,8 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 
-	"github.com/nagayon-935/kuroko/internal/config"
 	"github.com/nagayon-935/kuroko/internal/console"
-	"github.com/nagayon-935/kuroko/internal/logstore"
 	"github.com/nagayon-935/kuroko/internal/viewer"
 )
 
@@ -24,20 +21,6 @@ Write the full session to stdout by default.
 Example:
   kuroko export --last --command 1 -o command.txt
 `
-
-func resolveLogArgument(args []string, logDir string) (string, error) {
-	return logstore.ResolveViewFile(args, func() (string, error) { return resolveLogDir(logDir) })
-}
-
-// resolveLogDir returns the effective log directory (flag > env > config
-// file > default) without creating it.
-func resolveLogDir(logDir string) (string, error) {
-	cfg, err := config.Resolve(config.Options{LogDir: logDir})
-	if err != nil {
-		return "", err
-	}
-	return cfg.LogDir, nil
-}
 
 func runExport(args []string, logDir string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
@@ -70,21 +53,19 @@ func runExport(args []string, logDir string, stdout, stderr io.Writer) error {
 	if hasCommand && command <= 0 {
 		return fmt.Errorf("--command must be a positive command number")
 	}
-	if last {
-		if len(files) != 0 {
-			return fmt.Errorf("use either --last or a log file, not both")
-		}
-		files = []string{"--last"}
+	files, err = applyLastFlag(last, files)
+	if err != nil {
+		return err
 	}
 	if len(files) != 1 {
 		return fmt.Errorf("%s", synopsis(exportUsage))
 	}
-	// ResolveViewFile treats a leading dash as an option; an explicit path
+	// resolveLogArgument treats a leading dash as an option; an explicit path
 	// after export's -- delimiter is still a legitimate file.
-	if strings.HasPrefix(files[0], "-") && !last {
-		files[0] = "./" + files[0]
+	if !last {
+		files[0] = protectDashPath(files[0])
 	}
-	path, err := resolveLogArgument(files, logDir)
+	path, err := resolveLogArgument(files, lazyLogDir(logDir))
 	if err != nil {
 		return err
 	}

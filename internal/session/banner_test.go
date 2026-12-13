@@ -2,11 +2,17 @@ package session
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/nagayon-935/kuroko/internal/config"
+	"github.com/nagayon-935/kuroko/internal/logger"
 )
+
+func writeBanner(w io.Writer, args []string, cfg *config.Config) {
+	writeBannerFor(w, args, logger.ResolveTarget(args), cfg)
+}
 
 func TestBannerPlain(t *testing.T) {
 	var buf bytes.Buffer

@@ -1,10 +1,12 @@
 package logger
 
 import (
+	"bytes"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoggerCarriageReturn(t *testing.T) {
@@ -219,6 +221,162 @@ func TestScreenClearKeepsRowsAlreadyLogged(t *testing.T) {
 				if !slices.Contains(got, want) {
 					t.Errorf("row %q lost after screen clear; log:\n%s", want, strings.Join(got, "\n"))
 				}
+			}
+		})
+	}
+}
+
+func TestLoggerInvalidUTF8DoesNotDropFollowingBytes(t *testing.T) {
+	tests := []struct {
+		name   string
+		chunks []string
+		want   string
+	}{
+		{
+			name:   "invalid prefix followed by ASCII",
+			chunks: []string{"X\xe3AB\n"},
+			want:   "X\ufffdAB",
+		},
+		{
+			name:   "invalid byte at end of write followed by valid multi-byte rune",
+			chunks: []string{"X\xe3", "あ\n"},
+			want:   "X\ufffdあ",
+		},
+		{
+			name:   "invalid byte at end of write followed by ASCII",
+			chunks: []string{"X\xe3", "AB\n"},
+			want:   "X\ufffdAB",
+		},
+		{
+			name:   "valid multi-byte rune split across writes",
+			chunks: []string{"X\xe3", "\x81\x82Y\n"},
+			want:   "XあY",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l, err := New(t.TempDir(), []string{"bash"}, false)
+			if err != nil {
+				t.Fatalf("New() error: %v", err)
+			}
+			for _, chunk := range tt.chunks {
+				if _, err := l.Write([]byte(chunk)); err != nil {
+					t.Fatalf("Write() error: %v", err)
+				}
+			}
+			if err := l.Close(0); err != nil {
+				t.Fatalf("Close() error: %v", err)
+			}
+			data, err := os.ReadFile(l.Path)
+			if err != nil {
+				t.Fatalf("ReadFile() error: %v", err)
+			}
+			if !strings.Contains(string(data), tt.want) {
+				t.Errorf("log missing %q; got:\n%s", tt.want, string(data))
+			}
+		})
+	}
+}
+
+func TestFlushAtPromptLongNewlineFreeLineLinear(t *testing.T) {
+	const chunkSize = 32 << 10
+	chunk := bytes.Repeat([]byte{'a'}, chunkSize)
+
+	measure := func(mib int) time.Duration {
+		t.Helper()
+		total := mib << 20
+		l, err := New(t.TempDir(), []string{"ssh", "r1"}, false)
+		if err != nil {
+			t.Fatalf("New() error: %v", err)
+		}
+		start := time.Now()
+		if _, err := l.Write([]byte("$ cat x\r\nheader\r\n")); err != nil {
+			t.Fatalf("Write header error: %v", err)
+		}
+		for written := 0; written < total; written += chunkSize {
+			if _, err := l.Write(chunk); err != nil {
+				t.Fatalf("Write chunk error: %v", err)
+			}
+		}
+		elapsed := time.Since(start)
+		if err := l.Close(0); err != nil {
+			t.Fatalf("Close() error: %v", err)
+		}
+		return elapsed
+	}
+
+	d1 := measure(1)
+	d4 := measure(4)
+	t.Logf("long newline-free line write timings: 1 MiB=%v, 4 MiB=%v (4M/1M=%.2fx)", d1, d4, float64(d4)/float64(max(d1, time.Nanosecond)))
+
+	// A 4x input increase must stay well below quadratic (16x) growth.
+	// Allow a loose factor and floor so GC/race jitter never flakes in CI.
+	if d4 > max(10*d1, 250*time.Millisecond) {
+		t.Errorf("4 MiB (%v) grew superlinearly relative to 1 MiB (%v)", d4, d1)
+	}
+}
+
+func TestFlushAtPromptBoundPreservesPromptDetection(t *testing.T) {
+	longMarkedPrompt := strings.Repeat("p", 600) + "> "
+	tests := []struct {
+		name      string
+		args      []string
+		chunks    []string
+		wantFlush bool
+	}{
+		{
+			name:      "marked prompt longer than maxBarePromptCols still flushes",
+			args:      []string{"bash"},
+			chunks:    []string{"user@h:~$ echo hi\r\nhi\r\n", "\x1b]133;A\x07" + longMarkedPrompt + "\x1b]133;B\x07"},
+			wantFlush: true,
+		},
+		{
+			name:      "marked prompt with trailing spaces still flushes",
+			args:      []string{"bash"},
+			chunks:    []string{"user@h:~$ echo hi\r\nhi\r\n", "\x1b]133;A\x07λ \x1b]133;B\x07    "},
+			wantFlush: true,
+		},
+		{
+			name:      "marked prompt with typed command does not flush",
+			args:      []string{"bash"},
+			chunks:    []string{"user@h:~$ echo hi\r\nhi\r\n", "\x1b]133;A\x07" + longMarkedPrompt + "\x1b]133;B\x07ls"},
+			wantFlush: false,
+		},
+		{
+			name:      "bare prompt with cursor moved far right still flushes",
+			args:      []string{"bash"},
+			chunks:    []string{"user@h:~$ echo hi\r\nhi\r\n", "user@h:~$ \x1b[600C"},
+			wantFlush: true,
+		},
+		{
+			name:      "row exceeding bound is not treated as bare prompt",
+			args:      []string{"ssh", "r1"},
+			chunks:    []string{"$ cat x\r\nhi\r\n", strings.Repeat("a", 1024)},
+			wantFlush: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l, err := New(t.TempDir(), tt.args, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close(0)
+			l.SetScreenRows(50)
+
+			for _, c := range tt.chunks {
+				if _, err := l.Write([]byte(c)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data, err := os.ReadFile(l.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			flushed := bytes.Contains(data, []byte("hi\n"))
+			if flushed != tt.wantFlush {
+				t.Errorf("flushed = %v; want %v (log:\n%s)", flushed, tt.wantFlush, data)
 			}
 		})
 	}
