@@ -151,7 +151,7 @@ func (s *lineStreamRedactor) finishPEM(out io.Writer) error {
 }
 
 func isASCIIWhitespace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\f' || b == '\v'
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\f'
 }
 
 func isWordByte(b byte) bool {
@@ -224,28 +224,11 @@ func scanStreamKeywords(b []byte) bool {
 	return false
 }
 
-func endsWithPendingKeyword(buf []byte) bool {
-	if !scanStreamKeywords(buf) {
-		return false
+func findOpenSecret(carry []byte, anchored, allowPrompt bool) (openSecret, bool) {
+	kw := scanRedactKeywords(carry)
+	if kw == 0 {
+		return openSecret{}, false
 	}
-	if bytes.IndexByte(buf, '\'') >= 0 && openSQLQuoteRe.Match(buf) {
-		return true
-	}
-	if bytes.IndexByte(buf, '"') >= 0 && openNWQuoteRe.Match(buf) {
-		return true
-	}
-	tail := buf
-	if len(tail) > 256 {
-		start := len(tail) - 256
-		for start > 0 && !isASCIIWhitespace(tail[start-1]) {
-			start--
-		}
-		tail = tail[start:]
-	}
-	return pendingKeywordRe.Match(tail)
-}
-
-func findOpenSecret(carry []byte, anchored bool) (openSecret, bool) {
 	var best openSecret
 	found := false
 	consider := func(cand openSecret) {
@@ -255,20 +238,25 @@ func findOpenSecret(carry []byte, anchored bool) (openSecret, bool) {
 		}
 	}
 
-	if anchored {
+	if anchored && kw&(kwSecret|kwPassword|kwKey) != 0 {
 		offset := 0
 		cmd := carry
-		if prompt, c, ok := SplitAnyPrompt(carry); ok {
-			offset = len(prompt)
-			cmd = c
+		if allowPrompt {
+			if prompt, c, ok := SplitAnyPrompt(carry); ok {
+				offset = len(prompt)
+				cmd = c
+			}
 		}
 		if loc := openBareCmdRe.FindSubmatchIndex(cmd); loc != nil && loc[2] >= 0 {
 			val := cmd[loc[2]:]
-			trimmed := bytes.TrimRight(val, " \t\r\n\f\v;")
+			trimmed := bytes.TrimRight(val, " \t\r\n\f;")
 			shortClosed := false
 			if len(trimmed) < len(val) {
-				if len(trimmed) > 0 && trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"' {
-					shortClosed = len(trimmed) < 6
+				if len(trimmed) > 0 && trimmed[0] == '"' {
+					// An unclosed quote can still be completed later (its
+					// trailing blanks then belong to the value), so only a
+					// closed short quoted value is treated as finished.
+					shortClosed = len(trimmed) >= 2 && trimmed[len(trimmed)-1] == '"' && len(trimmed) < 6
 				} else {
 					shortClosed = len(trimmed) < 4
 				}
@@ -284,57 +272,64 @@ func findOpenSecret(carry []byte, anchored bool) (openSecret, bool) {
 		}
 	}
 
-	if loc := openSQLQuoteRe.FindSubmatchIndex(carry); loc != nil && loc[2] >= 0 {
-		consider(openSecret{
-			keywordStart: loc[0],
-			valueStart:   loc[2],
-			placeholder:  []byte("[PASSWORD_REDACTED]"),
-			stopQuote:    '\'',
-		})
-	}
-	if loc := openNWSecretRe.FindSubmatchIndex(carry); loc != nil && loc[2] >= 0 {
-		vs := loc[2]
-		if vs < len(carry) && carry[vs] == '"' {
+	if kw&kwIdentified != 0 && bytes.IndexByte(carry, '\'') >= 0 {
+		if loc := openSQLQuoteRe.FindSubmatchIndex(carry); loc != nil && loc[2] >= 0 {
 			consider(openSecret{
-				keywordStart:     loc[0],
-				valueStart:       vs,
-				placeholder:      []byte("[SECRET_REDACTED]"),
-				stopQuote:        '"',
-				consumeStopQuote: true,
+				keywordStart: loc[0],
+				valueStart:   loc[2],
+				placeholder:  []byte("[PASSWORD_REDACTED]"),
+				stopQuote:    '\'',
 			})
-		} else {
+		}
+	}
+	if kw&(kwSecret|kwPassword|kwKey|kwCommunity) != 0 {
+		if loc := openNWSecretRe.FindSubmatchIndex(carry); loc != nil && loc[2] >= 0 {
+			vs := loc[2]
+			if vs < len(carry) && carry[vs] == '"' {
+				consider(openSecret{
+					keywordStart:     loc[0],
+					valueStart:       vs,
+					placeholder:      []byte("[SECRET_REDACTED]"),
+					stopQuote:        '"',
+					consumeStopQuote: true,
+				})
+			} else {
+				consider(openSecret{
+					keywordStart:  loc[0],
+					valueStart:    vs,
+					placeholder:   []byte("[SECRET_REDACTED]"),
+					stopOnWS:      true,
+					skipLeadingWS: vs == len(carry),
+				})
+			}
+		}
+	}
+	if kw&kwSecret != 0 {
+		if loc := openAWSSecretRe.FindSubmatchIndex(carry); loc != nil && loc[4] >= 0 {
+			var q byte
+			if loc[3] > loc[2] {
+				q = carry[loc[2]]
+			}
 			consider(openSecret{
 				keywordStart:  loc[0],
-				valueStart:    vs,
-				placeholder:   []byte("[SECRET_REDACTED]"),
+				valueStart:    loc[4],
+				placeholder:   []byte("[AWS_SECRET_KEY_REDACTED]"),
+				stopQuote:     q,
 				stopOnWS:      true,
-				skipLeadingWS: vs == len(carry),
+				skipLeadingWS: loc[4] == len(carry),
 			})
 		}
 	}
-	if loc := openAWSSecretRe.FindSubmatchIndex(carry); loc != nil && loc[4] >= 0 {
-		var q byte
-		if loc[3] > loc[2] {
-			q = carry[loc[2]]
+	if kw&kwBearer != 0 {
+		if loc := openBearerRe.FindSubmatchIndex(carry); loc != nil && loc[2] >= 0 {
+			consider(openSecret{
+				keywordStart:  loc[0],
+				valueStart:    loc[2],
+				placeholder:   []byte("[TOKEN_REDACTED]"),
+				bearer:        true,
+				skipLeadingWS: loc[2] == len(carry),
+			})
 		}
-		consider(openSecret{
-			keywordStart:  loc[0],
-			valueStart:    loc[4],
-			placeholder:   []byte("[AWS_SECRET_KEY_REDACTED]"),
-			stopQuote:     q,
-			stopOnWS:      true,
-			skipLeadingWS: loc[4] == len(carry),
-		})
-	}
-	if loc := openBearerRe.FindSubmatchIndex(carry); loc != nil && loc[2] >= 0 {
-		consider(openSecret{
-			keywordStart:  loc[0],
-			valueStart:    loc[2],
-			placeholder:   []byte("[TOKEN_REDACTED]"),
-			stopOnWS:      true,
-			stopAnyQuote:  true,
-			skipLeadingWS: loc[2] == len(carry),
-		})
 	}
 	return best, found
 }

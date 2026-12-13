@@ -147,6 +147,100 @@ func TestScanRedactKeywords(t *testing.T) {
 	}
 }
 
+func TestRedactKeywordTablesInSync(t *testing.T) {
+	wantMax := 0
+	for _, kw := range streamKeywords {
+		if len(kw) > wantMax {
+			wantMax = len(kw)
+		}
+		if len(kw) > maxKeywordLen {
+			t.Errorf("streamKeyword %q len %d > maxKeywordLen %d", kw, len(kw), maxKeywordLen)
+		}
+		if !scanStreamKeywords([]byte(kw)) {
+			t.Errorf("scanStreamKeywords(%q) = false, want true", kw)
+		}
+		if kw != "AKIA" && kw != "-----BEGIN" {
+			variants := []string{strings.ToLower(kw), strings.ToUpper(kw)}
+			var alt strings.Builder
+			for i, b := range []byte(kw) {
+				if i%2 == 0 && b >= 'a' && b <= 'z' {
+					b -= 0x20
+				}
+				alt.WriteByte(b)
+			}
+			variants = append(variants, alt.String())
+			for _, v := range variants {
+				if !scanStreamKeywords([]byte(v)) {
+					t.Errorf("scanStreamKeywords(%q) = false for variant of %q", v, kw)
+				}
+			}
+		}
+	}
+	if maxKeywordLen != wantMax {
+		t.Errorf("maxKeywordLen = %d, want %d", maxKeywordLen, wantMax)
+	}
+
+	// Verify unanchoredPatterns stays in sync with non-anchored redactRules.
+	var nonAnchored int
+	for _, rule := range redactRules {
+		if rule.anchored {
+			continue
+		}
+		if nonAnchored >= len(unanchoredPatterns) || unanchoredPatterns[nonAnchored] != rule.pattern {
+			t.Errorf("unanchoredPatterns[%d] out of sync with redactRules", nonAnchored)
+		}
+		nonAnchored++
+	}
+	if nonAnchored != len(unanchoredPatterns) {
+		t.Errorf("len(unanchoredPatterns) = %d, want %d", len(unanchoredPatterns), nonAnchored)
+	}
+
+	// Verify minimal valid matches for every rule and NW branch trigger both
+	// scanRedactKeywords (rule.gate) and scanStreamKeywords.
+	ruleSamples := []struct {
+		ruleIdx int
+		samples []string
+	}{
+		{0, []string{"AKIAIOSFODNN7EXAMPLE"}},
+		{1, []string{"aws_secret_access_key=" + awsKey40, "secret_key:" + awsKey40, "secret=" + awsKey40}},
+		{2, []string{"Bearer tok123"}},
+		{3, []string{"identified by 'pw'"}},
+		{4, []string{
+			"enable secret 5 hash",
+			"enable password cisco",
+			"username u secret 5 hash",
+			"tacacs-server key mykey",
+			"radius-server key mykey",
+			"key-string mykey",
+			"authentication-key mykey",
+			"pre-shared-key mykey",
+			"encrypted-password mypass",
+			"neighbor 10.0.0.1 password mypass",
+			"message-digest-key 1 md5 mykey",
+			"snmp-server community public",
+		}},
+		{5, []string{"password abcd", "secret abcd", "key abcd"}},
+	}
+	if len(ruleSamples) != len(redactRules) {
+		t.Fatalf("ruleSamples covers %d rules, redactRules has %d", len(ruleSamples), len(redactRules))
+	}
+	for _, rs := range ruleSamples {
+		rule := redactRules[rs.ruleIdx]
+		for _, sample := range rs.samples {
+			b := []byte(sample)
+			if !rule.pattern.Match(b) {
+				t.Errorf("rule %d pattern did not match sample %q", rs.ruleIdx, sample)
+			}
+			if scanRedactKeywords(b)&rule.gate == 0 {
+				t.Errorf("rule %d gate %#x missed sample %q", rs.ruleIdx, rule.gate, sample)
+			}
+			if !scanStreamKeywords(b) {
+				t.Errorf("scanStreamKeywords missed sample %q for rule %d", sample, rs.ruleIdx)
+			}
+		}
+	}
+}
+
 func legacyRedactText(text []byte) []byte {
 	var r legacyRedactor
 	lines := bytes.SplitAfter(text, []byte("\n"))

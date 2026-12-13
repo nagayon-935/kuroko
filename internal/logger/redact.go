@@ -122,32 +122,25 @@ func (r *redactor) redact(line []byte) []byte {
 	// Each rule is gated on the keywords it needs. Placeholders inserted by an
 	// earlier rule (e.g. [AWS_SECRET_KEY_REDACTED]) are visible to later
 	// rules, so the keyword set is rescanned whenever a rule changes the line.
-	kw := scanRedactKeywords(line)
-	if kw == 0 {
-		return line
-	}
-	for _, rule := range redactRules {
-		if kw&rule.gate == 0 {
-			continue
-		}
-		next := rule.apply(line)
-		if !bytes.Equal(next, line) {
-			kw = scanRedactKeywords(next)
-		}
-		line = next
-	}
-	return line
+	return r.applyRules(line, true)
 }
 
 // redactUnanchored applies only the non-anchored rules (every rule except the
 // whole-line nwBareSecretPattern pass) to a slice emitted mid-row by
 // lineStreamRedactor.
 func (r *redactor) redactUnanchored(line []byte) []byte {
+	return r.applyRules(line, false)
+}
+
+func (r *redactor) applyRules(line []byte, includeAnchored bool) []byte {
 	kw := scanRedactKeywords(line)
 	if kw == 0 {
 		return line
 	}
-	for _, rule := range redactRules[:len(redactRules)-1] {
+	for _, rule := range redactRules {
+		if rule.anchored && !includeAnchored {
+			continue
+		}
 		if kw&rule.gate == 0 {
 			continue
 		}
@@ -163,28 +156,40 @@ func (r *redactor) redactUnanchored(line []byte) []byte {
 // redactRule is one regex pass with the keywords that every match of it must
 // contain (any one of gate's bits).
 type redactRule struct {
-	gate  uint8
-	apply func(line []byte) []byte
+	gate     uint8
+	anchored bool
+	pattern  *regexp.Regexp
+	apply    func(line []byte) []byte
+}
+
+// unanchoredPatterns lists the compiled regexes for every non-anchored
+// redaction rule, shared by streaming overflow straddle protection and tests.
+var unanchoredPatterns = []*regexp.Regexp{
+	awsAccessKeyPattern,
+	awsSecretKeyPattern,
+	bearerTokenPattern,
+	sqlPasswordPattern,
+	nwKeywordSecretPattern,
 }
 
 // redactRules run in order; the order is part of the output contract.
 var redactRules = []redactRule{
-	{kwAKIA, func(l []byte) []byte {
+	{gate: kwAKIA, pattern: awsAccessKeyPattern, apply: func(l []byte) []byte {
 		return awsAccessKeyPattern.ReplaceAll(l, []byte("[AWS_ACCESS_KEY_REDACTED]"))
 	}},
-	{kwSecret, func(l []byte) []byte {
+	{gate: kwSecret, pattern: awsSecretKeyPattern, apply: func(l []byte) []byte {
 		return redactSubmatch(l, awsSecretKeyPattern, 2, []byte("[AWS_SECRET_KEY_REDACTED]"))
 	}},
-	{kwBearer, func(l []byte) []byte {
+	{gate: kwBearer, pattern: bearerTokenPattern, apply: func(l []byte) []byte {
 		return redactSubmatch(l, bearerTokenPattern, 1, []byte("[TOKEN_REDACTED]"))
 	}},
-	{kwIdentified, func(l []byte) []byte {
+	{gate: kwIdentified, pattern: sqlPasswordPattern, apply: func(l []byte) []byte {
 		return redactSubmatch(l, sqlPasswordPattern, 1, []byte("[PASSWORD_REDACTED]"))
 	}},
-	{kwSecret | kwPassword | kwKey | kwCommunity, func(l []byte) []byte {
+	{gate: kwSecret | kwPassword | kwKey | kwCommunity, pattern: nwKeywordSecretPattern, apply: func(l []byte) []byte {
 		return redactSubmatch(l, nwKeywordSecretPattern, 1, []byte("[SECRET_REDACTED]"))
 	}},
-	{kwSecret | kwPassword | kwKey, redactBareSecret},
+	{gate: kwSecret | kwPassword | kwKey, anchored: true, pattern: nwBareSecretPattern, apply: redactBareSecret},
 }
 
 // redactBareSecret applies nwBareSecretPattern to line as a whole, or to the

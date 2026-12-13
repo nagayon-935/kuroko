@@ -41,17 +41,28 @@ type openSecret struct {
 	stopAnyQuote     bool
 	discardRow       bool
 	skipLeadingWS    bool
+	bearer           bool
 }
 
 // streamRowState holds per-row mutable fields zeroed cleanly on resetForNewRow.
 type streamRowState struct {
-	started      bool
-	emittedAny   bool
-	prevWordChar bool
-	inSingle     bool
-	inDouble     bool
-	scanPos      int
-	lastCut      int
+	started         bool
+	emittedAny      bool
+	canAnchor       bool
+	canAcceptPrompt bool
+	// promptTail: an overflow cut fell inside a possible network prompt, so
+	// the carry is the rest of it (see promptStub). promptTailInMode: the cut
+	// fell inside the parenthesised mode.
+	promptTail       bool
+	promptTailInMode bool
+	// promptTailPure caches whether the carry is still only prompt bytes
+	// (set by couldStillAnchor for the current carry).
+	promptTailPure bool
+	prevWordChar   bool
+	inSingle       bool
+	inDouble       bool
+	prevPendingWS  bool
+	scanPos        int
 
 	mode                 streamMode
 	discardStopQuote     byte
@@ -59,15 +70,18 @@ type streamRowState struct {
 	discardStopWS        bool
 	discardStopAnyQuote  bool
 	discardSkipLeadingWS bool
+	discardBearer        bool
+	discardBearerEq      bool
 
-	pemInherited bool
-	pemSawBegin  bool
-	pemInhBegin  bool
-	pemSawEnd    bool
-	pemEnded     bool
-	pemHadPriv   bool
-	pemTail      [pemTailCap]byte
-	pemTailLen   int
+	pemInherited   bool
+	rowSawPEMBegin bool
+	pemSawBegin    bool
+	pemInhBegin    bool
+	pemSawEnd      bool
+	pemEnded       bool
+	pemHadPriv     bool
+	pemTail        [pemTailCap]byte
+	pemTailLen     int
 }
 
 // lineStreamRedactor masks credentials in a single spilled/long row streamed
@@ -115,9 +129,13 @@ func (s *lineStreamRedactor) resetForNewRow() {
 func (s *lineStreamRedactor) beginRow() {
 	s.resetForNewRow()
 	s.started = true
+	s.canAnchor = true
+	s.canAcceptPrompt = true
 	if s.r.inPEMBlock {
 		s.mode = streamPEM
 		s.pemInherited = true
+		s.canAnchor = false
+		s.canAcceptPrompt = false
 	}
 }
 
@@ -174,43 +192,43 @@ func (s *lineStreamRedactor) end(out io.Writer) error {
 			_, err := out.Write(s.r.redact(s.carry))
 			return err
 		}
-		_, err := out.Write(s.redactMidRow(s.carry))
+		chunk := s.redactMidRow(s.carry)
+		if s.canAnchor {
+			if s.canAcceptPrompt {
+				if s.promptTail {
+					chunk = redactBareSecret(s.withPromptStub(chunk))[len(s.promptStub()):]
+				} else {
+					chunk = redactBareSecret(chunk)
+				}
+			} else if nwBareSecretPattern.Match(chunk) {
+				chunk = redactSubmatch(chunk, nwBareSecretPattern, 1, []byte("[SECRET_REDACTED]"))
+			}
+		}
+		_, err := out.Write(chunk)
 		return err
 	}
 	return nil
 }
 
-func (s *lineStreamRedactor) consumeDiscardedValue(chunk []byte) ([]byte, bool) {
-	i := 0
-	if s.discardSkipLeadingWS {
-		for i < len(chunk) && isASCIIWhitespace(chunk[i]) {
-			i++
-		}
-		if i == len(chunk) {
-			return nil, false
-		}
-		s.discardSkipLeadingWS = false
-	}
-	for ; i < len(chunk); i++ {
-		b := chunk[i]
-		if s.discardStopQuote != 0 && b == s.discardStopQuote {
-			if s.discardConsumeQuote {
-				return chunk[i+1:], true
-			}
-			return chunk[i:], true
-		}
-		if s.discardStopAnyQuote && (b == '\'' || b == '"') {
-			return chunk[i:], true
-		}
-		if s.discardStopWS && isASCIIWhitespace(b) {
-			return chunk[i:], true
-		}
-	}
-	return nil, false
-}
-
 func (s *lineStreamRedactor) processCarry(out io.Writer) error {
 	// 1. Inline PEM BEGIN detection (always checked first).
+	if s.rowSawPEMBegin {
+		if privIdx := bytes.Index(s.carry, pemPrivKeyMarker); privIdx >= 0 {
+			if privIdx > 0 {
+				if _, err := out.Write(s.redactMidRow(s.carry[:privIdx])); err != nil {
+					return err
+				}
+			}
+			s.mode = streamPEM
+			s.pemSawBegin = true
+			s.pemInherited = false
+			s.canAnchor = false
+			s.canAcceptPrompt = false
+			s.feedPEM(s.carry[privIdx:])
+			s.clearCarry()
+			return nil
+		}
+	}
 	if beginIdx := bytes.Index(s.carry, pemBeginMarker); beginIdx >= 0 {
 		if bytes.Contains(s.carry[beginIdx:], pemPrivKeyMarker) {
 			if s.emittedAny && beginIdx > 0 {
@@ -221,6 +239,8 @@ func (s *lineStreamRedactor) processCarry(out io.Writer) error {
 			s.mode = streamPEM
 			s.pemSawBegin = true
 			s.pemInherited = false
+			s.canAnchor = false
+			s.canAcceptPrompt = false
 			s.feedPEM(s.carry[beginIdx:])
 			s.clearCarry()
 			return nil
@@ -228,9 +248,10 @@ func (s *lineStreamRedactor) processCarry(out io.Writer) error {
 		if len(s.carry) < s.maxCarryLimit() || len(s.carry)-beginIdx < pemBeginLookahead {
 			return nil
 		}
+		s.rowSawPEMBegin = true
 	}
 
-	holdAnchored := !s.emittedAny && couldBeAnchoredBareOrPrompt(s.carry)
+	holdAnchored := s.couldStillAnchor()
 
 	// 2. Fast path: no keywords, no non-ASCII, and cannot match anchored bare rule.
 	if !holdAnchored && !scanStreamKeywords(s.carry) {
@@ -241,6 +262,8 @@ func (s *lineStreamRedactor) processCarry(out io.Writer) error {
 				return err
 			}
 			s.emittedAny = true
+			s.canAnchor = false
+			s.canAcceptPrompt = false
 			s.prevWordChar = isWordByte(s.carry[cut-1])
 			s.shiftCarry(cut)
 		}
@@ -252,32 +275,78 @@ func (s *lineStreamRedactor) processCarry(out io.Writer) error {
 	tail := s.tailLimit()
 	if !holdAnchored && len(s.carry) > tail {
 		limit := len(s.carry) - tail
+		startPos := s.scanPos
+		if s.prevPendingWS {
+			for startPos < limit && isASCIIWhitespace(s.carry[startPos]) {
+				startPos++
+			}
+			if startPos < limit {
+				s.prevPendingWS = false
+			}
+		}
 		for i := s.scanPos; i < limit; i++ {
-			b := s.carry[i]
-			switch b {
+			switch s.carry[i] {
 			case '\'':
 				s.inSingle = !s.inSingle
 			case '"':
 				s.inDouble = !s.inDouble
+			}
+		}
+		// Walk backwards from limit-1 to find the rightmost safe cut in
+		// [startPos, limit), checking endsWithPendingKeywordTail only at the
+		// end of each whitespace run and stopping at the first safe cut.
+		inSingle, inDouble := s.inSingle, s.inDouble
+		cut := 0
+		lastSingle, singleOpen := -2, false
+		lastDouble, doubleOpen := -2, false
+	search:
+		for i := limit - 1; i >= startPos; i-- {
+			b := s.carry[i]
+			switch b {
+			case '\'':
+				inSingle = !inSingle
+			case '"':
+				inDouble = !inDouble
 			default:
-				if isASCIIWhitespace(b) && !s.inSingle && !s.inDouble {
-					cut := i + 1
-					if !endsWithPendingKeyword(s.carry[:cut]) {
-						s.lastCut = cut
+				if isASCIIWhitespace(b) && !inSingle && !inDouble && (i+1 == limit || !isASCIIWhitespace(s.carry[i+1])) {
+					cand := i + 1
+					if lastSingle == -2 || lastSingle >= cand {
+						lastSingle = bytes.LastIndexByte(s.carry[:cand], '\'')
+						singleOpen = isOpenSQLQuoteAt(s.carry, lastSingle)
+					}
+					if singleOpen {
+						continue
+					}
+					if lastDouble == -2 || lastDouble >= cand {
+						lastDouble = bytes.LastIndexByte(s.carry[:cand], '"')
+						doubleOpen = isOpenNWQuoteAt(s.carry, lastDouble)
+					}
+					if doubleOpen {
+						continue
+					}
+					if !endsWithPendingKeywordTail(s.carry[:cand]) {
+						cut = cand
+						break search
 					}
 				}
 			}
 		}
 		s.scanPos = limit
-		if s.lastCut > 0 {
-			cut := s.lastCut
+		if cut > 0 {
 			if _, err := out.Write(s.redactMidRow(s.carry[:cut])); err != nil {
 				return err
 			}
 			s.emittedAny = true
+			s.canAnchor = false
+			s.canAcceptPrompt = false
 			s.prevWordChar = false
 			s.shiftCarry(cut)
 			return nil
+		}
+		if limit > 0 && isASCIIWhitespace(s.carry[limit-1]) && !s.inSingle && !s.inDouble {
+			s.prevPendingWS = true
+		} else {
+			s.prevPendingWS = false
 		}
 	}
 
@@ -288,62 +357,22 @@ func (s *lineStreamRedactor) processCarry(out io.Writer) error {
 	return s.handleOverflow(out)
 }
 
-func (s *lineStreamRedactor) handleOverflow(out io.Writer) error {
-	if os, ok := findOpenSecret(s.carry, !s.emittedAny); ok {
-		if os.keywordStart > 0 {
-			if _, err := out.Write(s.redactMidRow(s.carry[:os.keywordStart])); err != nil {
-				return err
-			}
-		}
-		if os.valueStart > os.keywordStart {
-			if _, err := out.Write(s.carry[os.keywordStart:os.valueStart]); err != nil {
-				return err
-			}
-		}
-		if _, err := out.Write(os.placeholder); err != nil {
-			return err
-		}
-		s.emittedAny = true
-		s.prevWordChar = false
-		s.clearCarry()
-		if os.discardRow {
-			s.mode = streamDiscardingRow
-		} else {
-			s.mode = streamDiscardingValue
-			s.discardStopQuote = os.stopQuote
-			s.discardConsumeQuote = os.consumeStopQuote
-			s.discardStopWS = os.stopOnWS
-			s.discardStopAnyQuote = os.stopAnyQuote
-			s.discardSkipLeadingWS = os.skipLeadingWS
-		}
-		return nil
-	}
-
-	cut := s.overflowCut(s.carry)
-	if _, err := out.Write(s.redactMidRow(s.carry[:cut])); err != nil {
-		return err
-	}
-	s.emittedAny = true
-	s.prevWordChar = isWordByte(s.carry[cut-1])
-	s.shiftCarry(cut)
-	return nil
-}
-
 func (s *lineStreamRedactor) clearCarry() {
 	s.carry = s.carry[:0]
-	s.scanPos = 0
-	s.lastCut = 0
-	s.inSingle = false
-	s.inDouble = false
+	s.resetScanState()
 }
 
 func (s *lineStreamRedactor) shiftCarry(cut int) {
 	n := copy(s.carry, s.carry[cut:])
 	s.carry = s.carry[:n]
+	s.resetScanState()
+}
+
+func (s *lineStreamRedactor) resetScanState() {
 	s.scanPos = 0
-	s.lastCut = 0
 	s.inSingle = false
 	s.inDouble = false
+	s.prevPendingWS = false
 }
 
 // redactMidRow runs the unanchored redaction rules on chunk, prepending a
