@@ -1,4 +1,5 @@
-package launcher
+// Package serialdev finds the serial devices kuroko offers as screen targets.
+package serialdev
 
 import (
 	"os"
@@ -6,14 +7,16 @@ import (
 	"slices"
 )
 
-// serialDevicePatterns name USB serial adapters: tty.usbserial-* and
+// patterns name USB serial adapters: tty.usbserial-* and
 // tty.usbmodem* on macOS, and ttyUSB* (USB-serial converters) and ttyACM*
 // (CDC ACM, e.g. console ports of network devices) on Linux.
-var serialDevicePatterns = []string{"tty.usb*", "ttyUSB*", "ttyACM*"}
+var patterns = []string{"tty.usb*", "ttyUSB*", "ttyACM*"}
 
-func serialDevices(root string) ([]string, error) {
+// List returns the USB serial character devices directly under root (normally
+// /dev), sorted by path.
+func List(root string) ([]string, error) {
 	var devices []string
-	for _, pattern := range serialDevicePatterns {
+	for _, pattern := range patterns {
 		matches, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
 			return nil, err

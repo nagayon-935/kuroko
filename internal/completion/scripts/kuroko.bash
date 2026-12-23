@@ -10,7 +10,7 @@
 # handed to that command's own bash completion when bash-completion is
 # loaded, so e.g. ssh hosts from ~/.ssh/config work as for plain ssh.
 # Without bash-completion, kuroko offers ~/.ssh/config hosts for ssh and
-# file names otherwise.
+# file names otherwise. For screen, USB serial devices are always offered.
 
 # _kuroko_reply PREFIX CUR WORDS sets COMPREPLY to PREFIX+word for each
 # newline-separated word in WORDS that starts with CUR. Unlike compgen -W,
@@ -27,7 +27,17 @@ _kuroko_reply() {
     done <<< "$3"
 }
 
+# _kuroko_files CUR sets COMPREPLY to the file names starting with CUR.
+_kuroko_files() {
+    # Have readline treat replies as file names ("/" after a directory, not a
+    # space). bash 3.2 has no compopt, but there running compgen -f in this
+    # shell (not in a subshell) has the same effect.
+    compopt -o filenames 2>/dev/null || compgen -f /non-existing-dir/ >/dev/null
+    COMPREPLY=($(compgen -f -- "$1"))
+}
+
 _kuroko() {
+    local name own delegated=""
     local word cur cword ctx out first wrapped prefix=""
     word="${COMP_WORDS[COMP_CWORD]}"
     cur="$word"
@@ -74,20 +84,36 @@ _kuroko() {
         else
             out="${out#*$'\n'}"
         fi
+        name="${COMP_WORDS[wrapped]##*/}"
         if declare -F _comp_command_offset >/dev/null 2>&1; then
             _comp_command_offset "$wrapped"
-            return
-        fi
-        if declare -F _command_offset >/dev/null 2>&1; then
+            delegated=1
+        elif declare -F _command_offset >/dev/null 2>&1; then
             _command_offset "$wrapped"
-            return
+            delegated=1
         fi
-        if [ -z "$out" ]; then
-            compopt -o filenames 2>/dev/null
-            COMPREPLY=($(compgen -f -- "${word}"))
-            return
+        if [ "$name" = ssh ]; then
+            # ssh's own completion already lists the hosts in $out.
+            [ -n "$delegated" ] && return
+            if [ -n "$out" ]; then
+                _kuroko_reply "$prefix" "$cur" "$out"
+                return
+            fi
         fi
-        _kuroko_reply "$prefix" "$cur" "$out"
+        if [ -n "$delegated" ]; then
+            own=("${COMPREPLY[@]}")
+            _kuroko_reply "" "$word" "$out"
+            COMPREPLY=("${own[@]}" "${COMPREPLY[@]}")
+            # _command_offset drops the command's "-o default" (file names
+            # when nothing else matches), so apply it here.
+            case "$(complete -p "$name" 2>/dev/null)" in
+            *"-o default "*) ;;
+            *) return ;;
+            esac
+        else
+            _kuroko_reply "" "$word" "$out"
+        fi
+        [ "${#COMPREPLY[@]}" -gt 0 ] || _kuroko_files "$word"
         return
         ;;
     esac

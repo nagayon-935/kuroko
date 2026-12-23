@@ -9,11 +9,12 @@
 #
 # For a wrapped command (kuroko ssh ..., kuroko telnet ...), completion is
 # handed to that command's own zsh completion, so ssh hosts and options
-# complete as for plain ssh. kuroko's own subcommands, flags and log file
+# complete as for plain ssh. For screen, USB serial devices are offered as
+# well. kuroko's own subcommands, flags and log file
 # names come from `kuroko __complete`.
 
 _kuroko() {
-    local out wrapped
+    local out wrapped ret=1
     local -a cands
 
     # Words typed so far: everything between "kuroko" and the cursor.
@@ -27,8 +28,14 @@ _kuroko() {
         if [[ "$wrapped" == <-> ]] && (( wrapped > 0 && wrapped < CURRENT )); then
             words=("${(@)words[wrapped+1,-1]}")
             (( CURRENT -= wrapped ))
-            _normal
-            return
+            # Add what kuroko knows (screen's serial devices); ssh's own
+            # completion already lists the hosts.
+            cands=("${(@)cands[2,-1]:#}")
+            if [[ "${words[1]:t}" != ssh ]] && (( ${#cands} )); then
+                compadd -- "${cands[@]}" && ret=0
+            fi
+            _normal && ret=0
+            return ret
         fi
         return 1
     fi

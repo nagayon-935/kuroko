@@ -118,6 +118,40 @@ _command_offset() { COMPREPLY=("old-$1"); }`,
 			want:  []string{"new-1"},
 		},
 		{
+			name:  "screen devices are offered without bash-completion",
+			stub:  ":wrapped=1\n/dev/tty.usb1\n",
+			words: []string{"kuroko", "screen", ""},
+			want:  []string{"/dev/tty.usb1"},
+		},
+		{
+			name:  "screen falls back to files when no device matches",
+			stub:  ":wrapped=1\n/dev/tty.usb1\n",
+			words: []string{"kuroko", "screen", "zz"},
+			want:  []string{"zzfile"},
+		},
+		{
+			name:  "screen devices are added to the delegated completion",
+			stub:  ":wrapped=1\n/dev/tty.usb1\n",
+			setup: `_command_offset() { COMPREPLY=("own"); }`,
+			words: []string{"kuroko", "screen", ""},
+			want:  []string{"own", "/dev/tty.usb1"},
+		},
+		{
+			name: "delegation keeps the command's -o default file completion",
+			stub: ":wrapped=1\n/dev/tty.usb1\n",
+			setup: `_screen() { :; }; complete -o default -F _screen screen
+_command_offset() { COMPREPLY=(); }`,
+			words: []string{"kuroko", "screen", "zz"},
+			want:  []string{"zzfile"},
+		},
+		{
+			name: "delegation without -o default offers no files",
+			stub: ":wrapped=1\n",
+			setup: `_tool() { :; }; complete -F _tool tool
+_command_offset() { COMPREPLY=(); }`,
+			words: []string{"kuroko", "tool", "zz"},
+		},
+		{
 			name:  "ssh hosts are matched literally, never expanded",
 			stub:  ":wrapped=1\nx$(touch pwned)\nx$HOME\n",
 			words: []string{"kuroko", "ssh", "x"},
