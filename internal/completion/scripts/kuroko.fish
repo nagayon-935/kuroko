@@ -7,7 +7,8 @@
 #
 # For a wrapped command (kuroko ssh ..., kuroko telnet ...), completion is
 # handed to fish's own completion of that command, so ssh hosts and options
-# complete as for plain ssh. kuroko's own subcommands, flags and log file
+# complete as for plain ssh. For screen, USB serial devices are offered as
+# well. kuroko's own subcommands, flags and log file
 # names come from `kuroko __complete`.
 
 function __kuroko_complete
@@ -35,6 +36,12 @@ function __kuroko_complete
         if test $n -ge 1 -a $n -lt (count $tokens)
             set -l line (string join ' ' -- (string escape -- $tokens[(math $n + 1)..-1]))
             complete -C "$line $cur"
+            # Add what kuroko knows (screen's serial devices); ssh's own
+            # completion already lists the hosts.
+            set -e out[1]
+            if set -q out[1]; and not string match -q -r -- '(^|/)ssh$' $tokens[(math $n + 1)]
+                printf '%s\n' $out
+            end
         end
         return
     end

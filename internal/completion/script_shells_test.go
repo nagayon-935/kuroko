@@ -166,6 +166,11 @@ func TestZshScriptCompletion(t *testing.T) {
 			want: []string{"normal CURRENT=3 words=ssh -v "}, wantArgs: "__complete\n-d\n/tmp\nssh\n-v\n",
 		},
 		{
+			name: "screen devices are added to the delegated completion", stub: ":wrapped=1\n/dev/tty.usb1\n",
+			current: "3", words: []string{"kuroko", "screen", ""},
+			want: []string{"compadd /dev/tty.usb1", "normal CURRENT=2 words=screen ", "rc=0"},
+		},
+		{
 			name: "value of -d is completed as a directory", stub: "view\nlogs\n",
 			current: "3", words: []string{"kuroko", "-d", ""},
 			want: []string{"files -/"}, wantNot: []string{"compadd"},
@@ -300,6 +305,13 @@ func TestFishScriptCompletion(t *testing.T) {
 		}
 		if args != "__complete\nssh\n" {
 			t.Fatalf("kuroko args = %q", args)
+		}
+	})
+
+	t.Run("screen devices are added to fish's own completion", func(t *testing.T) {
+		out, _ := runFishComplete(t, ":wrapped=1\n/dev/tty.usb1\n", "kuroko screen /dev/tty.u", t.TempDir(), t.TempDir())
+		if got := fishCandidates(out); !contains(got, "/dev/tty.usb1") {
+			t.Fatalf("candidates = %q, want /dev/tty.usb1", got)
 		}
 	})
 

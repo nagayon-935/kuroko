@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nagayon-935/kuroko/internal/serialdev"
 	"github.com/nagayon-935/kuroko/internal/sshconfig"
 	"github.com/nagayon-935/kuroko/internal/tui"
 	"golang.org/x/term"
@@ -47,7 +48,7 @@ func Run() ([]string, error) {
 
 func choose(in io.Reader, out io.Writer, home, devRoot string) ([]string, error) {
 	p := prompt{in: in, out: out}
-	devices, err := serialDevices(devRoot)
+	devices, err := serialdev.List(devRoot)
 	if err != nil {
 		return nil, err
 	}

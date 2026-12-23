@@ -82,6 +82,50 @@ func TestSSHDestinationCandidates(t *testing.T) {
 	}
 }
 
+func TestScreenDeviceCandidates(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "tty.usbserial-1")
+	if err := os.Symlink("/dev/null", device); err != nil {
+		t.Fatal(err)
+	}
+	original := devRoot
+	devRoot = root
+	t.Cleanup(func() { devRoot = original })
+	devices := []string{device}
+	cfg := &config.Config{LogDir: t.TempDir()}
+
+	tests := []struct {
+		name string
+		ctx  []string
+		want []string
+	}{
+		{"device right after screen", []string{"screen"}, devices},
+		{"screen given as a path", []string{"/usr/bin/screen"}, devices},
+		{"screen after global flags", []string{"-d", "/tmp/x", "screen"}, devices},
+		{"after a boolean flag", []string{"screen", "-L"}, devices},
+		{"after end of options", []string{"screen", "--"}, devices},
+		{"value of -S is not a device", []string{"screen", "-S"}, nil},
+		{"after -S and its value", []string{"screen", "-S", "console"}, devices},
+		{"value-taking option at end of a cluster", []string{"screen", "-dmS"}, nil},
+		{"after a cluster and its value", []string{"screen", "-dmS", "console"}, devices},
+		{"value attached to the option", []string{"screen", "-Srouter"}, devices},
+		{"after -d the session is typed", []string{"screen", "-d"}, nil},
+		{"after -d -m a window is opened", []string{"screen", "-d", "-m"}, devices},
+		{"resuming a session", []string{"screen", "-r"}, nil},
+		{"attaching to a session", []string{"screen", "-x"}, nil},
+		{"listing sessions", []string{"screen", "-ls"}, nil},
+		{"baud rate after the device", []string{"screen", device}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Candidates(tt.ctx, cfg, "")
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("Candidates(%q) = %q, want %q", tt.ctx, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSSHCandidatesWithoutHomeOrConfig(t *testing.T) {
 	cfg := &config.Config{LogDir: t.TempDir()}
 	for _, home := range []string{"", t.TempDir()} {

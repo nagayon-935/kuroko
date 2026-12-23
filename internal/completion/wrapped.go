@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nagayon-935/kuroko/internal/config"
+	"github.com/nagayon-935/kuroko/internal/serialdev"
 	"github.com/nagayon-935/kuroko/internal/sshconfig"
 )
 
@@ -15,7 +16,9 @@ import (
 // command's word in the full command line (kuroko itself is 0), which the
 // shell script hands to bash-completion's _command_offset so the wrapped
 // command's own completion (e.g. ssh's) takes over. Candidates after the
-// directive are a fallback for shells without bash-completion.
+// directive are added to that completion's, except for ssh, whose own
+// completion already lists them: there they are only a fallback for bash
+// without bash-completion.
 const wrappedDirective = ":wrapped="
 
 // WrappedIndex returns the index, in the full command line (kuroko itself
@@ -45,15 +48,76 @@ func Write(w io.Writer, ctx []string, cfg *config.Config, home string) error {
 	return nil
 }
 
-// wrappedCandidates is the built-in fallback for a wrapped command's
-// arguments. Only ssh destinations are known; everything else is left to
-// the shell (bash-completion's delegation, or filename completion).
+// devRoot is where serial devices are looked up; tests replace it.
+var devRoot = "/dev"
+
+// wrappedCandidates returns what kuroko itself knows about a wrapped
+// command's arguments: ssh destinations and screen's serial devices.
+// Everything else is left to the shell (the command's own completion, or
+// filename completion).
 func wrappedCandidates(command string, args []string, home string) []string {
-	if filepath.Base(command) != "ssh" || home == "" || !sshWantsDestination(args) {
+	switch filepath.Base(command) {
+	case "ssh":
+		if home == "" || !sshWantsDestination(args) {
+			return nil
+		}
+		hosts, _ := sshconfig.Hosts(home) // partial results are still useful
+		return hosts
+	case "screen":
+		if !screenWantsDevice(args) {
+			return nil
+		}
+		devices, err := serialdev.List(devRoot)
+		if err != nil {
+			return nil // completion has nowhere to report errors
+		}
+		return devices
+	default:
 		return nil
 	}
-	hosts, _ := sshconfig.Hosts(home) // partial results are still useful
-	return hosts
+}
+
+// screenWantsDevice reports whether the word after args may be the serial
+// device screen should open: no device or command has been typed yet, the
+// previous word is not an option awaiting its value, and no option makes
+// screen act on an existing session instead of opening a window.
+func screenWantsDevice(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return i+1 == len(args)
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			return false
+		}
+		switch arg {
+		case "-ls", "-list", "-wipe", "-help", "-version", "--help", "--version":
+			return false
+		}
+		// Options may be clustered ("-dmS name"); a value is either the rest
+		// of the cluster or the next word.
+		cluster := arg[1:]
+		opts := cluster
+		valueAt := strings.IndexAny(cluster, "cehpsStT")
+		if valueAt >= 0 {
+			opts = cluster[:valueAt]
+		}
+		if strings.ContainsAny(opts, "rRxXQ") {
+			return false
+		}
+		last := i+1 == len(args)
+		if valueAt == len(cluster)-1 && valueAt >= 0 {
+			if last {
+				return false // completing the option's value
+			}
+			i++
+			continue
+		}
+		if last && (arg == "-d" || arg == "-D") {
+			return false // completing the session to detach
+		}
+	}
+	return true
 }
 
 // sshWantsDestination reports whether the word after args is ssh's
