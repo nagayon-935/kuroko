@@ -28,12 +28,21 @@ Go を使える環境では `go install` が手軽です。Go を入れていな
 
 Windows で動作させたい場合は、WSL 上での実行をお願いします。
 
+### TAB 補完について
+
+`make install` と、`sudo` を使わない `install.sh` は、zsh / bash の設定ファイルに TAB 補完の設定を自動で追記します。端末を開き直すと使えます。追記したくない場合は、環境変数 `KUROKO_NO_COMPLETION=1` を指定してください。
+
+`go install` と `sudo` を使う手順では、記載している `echo` の行で設定します。初回だけ実行してください（更新時は不要）。macOS の bash では、追記先を `~/.bash_profile` に変えてください。zsh で `compdef: command not found` と表示される場合は、`~/.zshrc` の追記した行より前に `autoload -Uz compinit && compinit` を書いてください。
+
+fish の設定は[使い方](docs/usage.md#シェル補完とソースビルド)を参照してください。
+
 ### Go でインストール
 
 ビルドには Go 1.26 以上が必要です。インストールと更新には同じコマンドを使います。
 
 ```bash
 go install github.com/nagayon-935/kuroko/cmd/kuroko@latest
+echo 'eval "$(kuroko completion ${SHELL##*/})"' >> ~/.${SHELL##*/}rc
 ```
 
 ### ビルド済みバイナリでインストール
@@ -42,6 +51,7 @@ macOS / Linux（`amd64` / `arm64`）に対応しています。次のコマン�
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/nagayon-935/kuroko/main/install.sh | sudo sh
+echo 'eval "$(kuroko completion ${SHELL##*/})"' >> ~/.${SHELL##*/}rc
 ```
 
 `sudo` を使わずに `~/.local/bin` へ配置したい場合は `INSTALL_DIR` を指定できます。
@@ -71,6 +81,8 @@ make install
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
 ```
+
+TAB 補完の設定がある場合は、それより前に書いてください。
 
 fish では `fish_add_path "$HOME/.local/bin"` を実行します。最後に `kuroko --version` で確認できます。
 
