@@ -5,6 +5,76 @@ REPO="nagayon-935/kuroko"
 BIN="kuroko"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 
+# completion_hint SHELL REASON tells the user how to enable completion by hand.
+completion_hint() {
+  echo "Tab completion was not set up automatically: $2."
+  case "$1" in
+    bash|zsh)
+      echo "To enable it, add this line to your $1 startup file:"
+      echo "  eval \"\$(${BIN} completion $1)\""
+      ;;
+    *) echo "To enable it, see: ${BIN} help completion" ;;
+  esac
+}
+
+# enable_completion adds the completion setup to the startup file of the
+# user's login shell, once. It never makes the installation fail.
+enable_completion() {
+  [ -z "${KUROKO_NO_COMPLETION:-}" ] || return 0
+  shell="${SHELL:-}"
+  shell="${shell##*/}"
+  if [ "$(id -u)" -eq 0 ]; then
+    # Under sudo, HOME and SHELL may be root's or the user's.
+    completion_hint "$shell" "running as root"
+    return 0
+  fi
+  case "$shell" in
+    zsh) rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash)
+      if [ "$(uname -s)" = Darwin ]; then
+        # Terminals start login shells here. Creating .bash_profile would
+        # stop bash from reading an existing .profile, so only append.
+        rc="$HOME/.bash_profile"
+        if [ ! -e "$rc" ]; then
+          completion_hint "$shell" "$rc does not exist"
+          return 0
+        fi
+      else
+        rc="$HOME/.bashrc"
+      fi
+      ;;
+    *)
+      completion_hint "$shell" "unsupported shell '${shell}'"
+      return 0
+      ;;
+  esac
+  if grep -q "^[^#]*${BIN} completion" "$rc" 2>/dev/null; then
+    echo "Tab completion is already set up in $rc"
+    return 0
+  fi
+  if [ -L "$rc" ]; then
+    completion_hint "$shell" "$rc is a symbolic link"
+    return 0
+  fi
+  init=""
+  if [ "$shell" = zsh ]; then
+    init='  (( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i; }
+'
+  fi
+  block="
+# ${BIN} tab completion
+if command -v ${BIN} >/dev/null 2>&1; then
+${init}  eval \"\$(${BIN} completion ${shell})\"
+fi"
+  # A single printf, not a { ...; } group: bash 3.2 (sh on macOS) reports
+  # success for a negated group whose redirection fails.
+  if ! printf '%s\n' "$block" 2>/dev/null >>"$rc"; then
+    completion_hint "$shell" "cannot write to $rc"
+    return 0
+  fi
+  echo "Enabled tab completion for ${shell} in $rc (open a new terminal to use it)"
+}
+
 install_binary() {
   mkdir -p "$INSTALL_DIR"
   install -m 755 "$1" "${INSTALL_DIR}/${BIN}"
@@ -15,6 +85,7 @@ install_binary() {
       echo "Make sure ${INSTALL_DIR} is in your PATH"
       ;;
   esac
+  enable_completion
 }
 
 if [ -n "${LOCAL_BIN:-}" ]; then
